@@ -3,9 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import httpx
 import os
-from dotenv import load_dotenv
+from config import requerida
 
-load_dotenv()
+INTERNAL_SECRET = requerida("INTERNAL_API_SECRET")
 
 app = FastAPI(title="API Gateway - Big Bite")
 
@@ -31,12 +31,16 @@ async def gateway_enrutador(service: str, path: str, request: Request):
     ruta_completa = f"{service}/{path}"
     print(f"\n[API-GATEWAY] Petición entrante: {request.method} /api/{ruta_completa}")
 
+    # Rutas internas y caracteres que alterarían la URL de destino
+    if any(c in path for c in ("?", "#", "..")) or (service == "orders" and path.rstrip("/").endswith("/pagar")):
+        raise HTTPException(status_code=404, detail="Ruta no autorizada en el Gateway")
+
     if service not in SERVICIOS_PRIVADOS:
         print(f"[API-GATEWAY][ERROR] Servicio desconocido: {service}")
         raise HTTPException(status_code=404, detail="Ruta no autorizada en el Gateway")
 
     # 1. Obtener secreto interno desde Secret Manager (.env)
-    secreto_interno = os.getenv("INTERNAL_API_SECRET")
+    secreto_interno = INTERNAL_SECRET
     print("[API-GATEWAY][SECRET-MANAGER] Secreto interno de comunicación recuperado correctamente.")
 
     headers_reenvio = {
@@ -49,11 +53,14 @@ async def gateway_enrutador(service: str, path: str, request: Request):
         auth_header = request.headers.get("authorization")
         print("[API-GATEWAY] Ruta protegida. Solicitando validación a Auth Service...")
         
-        async with httpx.AsyncClient() as client:
-            resp_auth = await client.get(
-                f"{SERVICIOS_PRIVADOS['clients']}/verify",
-                headers={"Authorization": auth_header or ""}
-            )
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            try:
+                resp_auth = await client.get(
+                    f"{SERVICIOS_PRIVADOS['clients']}/verify",
+                    headers={"Authorization": auth_header or ""}
+                )
+            except httpx.RequestError:
+                raise HTTPException(status_code=503, detail="Auth Service no disponible")
             if resp_auth.status_code != 200:
                 print("[API-GATEWAY][BLOQUEADO] Auth Service rechazó la solicitud.")
                 return JSONResponse(
@@ -70,13 +77,14 @@ async def gateway_enrutador(service: str, path: str, request: Request):
     body = await request.body()
     print(f"[API-GATEWAY][ENRUTAMIENTO] Redirigiendo petición hacia -> {url_destino}")
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
         try:
             response = await client.request(
                 method=request.method,
                 url=url_destino,
                 headers=headers_reenvio,
-                content=body
+                content=body,
+                params=request.query_params
             )
             return JSONResponse(
                 content=response.json(),

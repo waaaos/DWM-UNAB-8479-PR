@@ -270,7 +270,6 @@ async function confirmarCompra() {
         }
 
         localStorage.setItem('bb_ultima_venta_id', data.pedido_id);
-        vaciarCarrito();
 
         // Paso 2: Generar preferencia en Payments Service y redirigir a Mercado Pago
         await iniciarPagoMercadoPago(data.pedido_id, itemsPedido, totalPedido);
@@ -304,6 +303,7 @@ async function iniciarPagoMercadoPago(pedidoId, items, total) {
 
         const dataPago = await respPago.json();
         if (respPago.ok && (dataPago.sandbox_init_point || dataPago.init_point)) {
+            if (items.length) vaciarCarrito();
             window.location.href = dataPago.sandbox_init_point || dataPago.init_point;
         } else {
             mostrarAlerta(
@@ -322,7 +322,12 @@ async function verificarRetornoMercadoPago() {
     const status = params.get('status') || params.get('collection_status');
     const pedidoId = params.get('external_reference') || localStorage.getItem('bb_ultima_venta_id');
 
-    if (!paymentId || paymentId === 'null' || !pedidoId) return;
+    if (!params.has('status') && !params.has('collection_status')) return;
+    if (!pedidoId) return;
+    if (!paymentId || paymentId === 'null') {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        return mostrarAlerta('El pago no se completó. Puedes reintentarlo desde "Mis pedidos".');
+    }
 
     // Limpiar parámetros de la URL para evitar re-ejecución al recargar
     window.history.replaceState({}, document.title, window.location.pathname);
@@ -388,8 +393,10 @@ async function anularPedidoPorId(pedidoId) {
         const response = await fetch(`${API_GATEWAY}/orders/pedidos/${pedidoId}/anular`, {
             method: 'PUT',
             headers: {
+                'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}`
-            }
+            },
+            body: JSON.stringify({ motivo: motivo.trim() })
         });
 
         const data = await response.json();

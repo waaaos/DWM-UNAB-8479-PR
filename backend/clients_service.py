@@ -1,20 +1,18 @@
-import os
 import jwt
 from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Depends, Header
 from sqlalchemy.orm import Session
 from passlib.context import CryptContext
-from dotenv import load_dotenv
+from config import requerida
 from database import engine, Base, get_db
 import models
 
-load_dotenv()
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Auth & Clients Service - Big Bite")
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-SECRET_KEY = os.getenv("SECRET_KEY", "clave_secreta_jwt_bigbite_2026")
-INTERNAL_SECRET = os.getenv("INTERNAL_API_SECRET", "secreto_interno_gateway_2026")
+SECRET_KEY = requerida("SECRET_KEY")
+INTERNAL_SECRET = requerida("INTERNAL_API_SECRET")
 
 def validar_origen_gateway(x_internal_secret: str = Header(None)):
     print("[AUTH-SERVICE][SEGURIDAD] Verificando secreto interno del API Gateway...")

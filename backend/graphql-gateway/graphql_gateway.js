@@ -5,6 +5,7 @@ const axios = require('axios');
 
 const typeDefs = gql`
   type ProductoAgregado {
+    cantidad: Int!
     nombre: String!
     precio: Int!
     categoria: String!
@@ -20,21 +21,24 @@ const typeDefs = gql`
   }
 `;
 
+const API_GATEWAY = process.env.GATEWAY_URL || 'http://localhost:8000/api';
+
 const resolvers = {
   Query: {
-    resumen_pedido: async (_, { pedido_id }) => {
+    resumen_pedido: async (_, { pedido_id }, { authorization }) => {
       try {
-        // Agregación desde los microservicios, URLs ocultas[cite: 22, 25]
-        // const resOrden = await axios.get(`${process.env.ORDERS_URL}/${pedido_id}`);
-        
+        const { data } = await axios.get(
+          `${API_GATEWAY}/orders/pedidos/${encodeURIComponent(pedido_id)}`,
+          { headers: { Authorization: authorization }, timeout: 10000 }
+        );
         return {
-          pedido_id: pedido_id,
-          total: 8900,
-          estado: "En preparación",
-          productos_detalle: [{ nombre: "Combo Clásico", precio: 8900, categoria: "Promos" }]
+          pedido_id: data.id,
+          total: data.total,
+          estado: data.estado,
+          productos_detalle: data.items,
         };
       } catch (error) {
-        throw new Error("Error en agregación");
+        throw new Error(error.response?.data?.detail || 'Error en agregación');
       }
     },
   },
@@ -42,7 +46,11 @@ const resolvers = {
 
 async function startServer() {
   const app = express();
-  const server = new ApolloServer({ typeDefs, resolvers });
+  const server = new ApolloServer({
+    typeDefs,
+    resolvers,
+    context: ({ req }) => ({ authorization: req.headers.authorization || '' }),
+  });
   
   await server.start();
   server.applyMiddleware({ app, path: '/graphql' });

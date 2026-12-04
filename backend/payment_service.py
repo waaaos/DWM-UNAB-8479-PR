@@ -2,23 +2,16 @@ import os
 import httpx
 from fastapi import FastAPI, Depends, Header, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
-from dotenv import load_dotenv
-
-load_dotenv()
+from typing import Optional
+from config import requerida
 
 app = FastAPI(title="Payments Service - Big Bite")
 
-INTERNAL_SECRET = os.getenv("INTERNAL_API_SECRET", "secreto_interno_gateway_2026")
+INTERNAL_SECRET = requerida("INTERNAL_API_SECRET")
+PAYMENTS_SECRET = requerida("PAYMENTS_SECRET")
 MP_ACCESS_TOKEN = os.getenv("MP_ACCESS_TOKEN", "").strip().strip('"').strip("'")
 ORDERS_URL = os.getenv("ORDERS_URL", "http://localhost:8003/api/orders")
 MP_API_BASE = "https://api.mercadopago.com"
-
-if MP_ACCESS_TOKEN:
-    prefijo = MP_ACCESS_TOKEN[:8]
-    print(f"[PAYMENTS-BACKEND][CONFIG] MP_ACCESS_TOKEN cargado ({prefijo}... | longitud: {len(MP_ACCESS_TOKEN)})")
-else:
-    print("[PAYMENTS-BACKEND][ADVERTENCIA] MP_ACCESS_TOKEN no encontrado en .env")
 
 
 def validar_origen_gateway(x_internal_secret: str = Header(None)):
@@ -29,16 +22,8 @@ def validar_origen_gateway(x_internal_secret: str = Header(None)):
     print("[PAYMENTS-BACKEND][SEGURIDAD] Secreto interno verificado correctamente.")
 
 
-class ItemPago(BaseModel):
-    nombre: str
-    precio: int
-    cantidad: int
-
-
 class SolicitudPreferencia(BaseModel):
     pedido_id: str
-    items: Optional[List[ItemPago]] = None
-    total: int
     back_url: str
 
 
@@ -46,6 +31,18 @@ class ConfirmacionPagoMP(BaseModel):
     pedido_id: str
     payment_id: str
     status: Optional[str] = None
+
+
+async def leer_pedido(pedido_id: str, usuario: str) -> dict:
+    """Pide el pedido a Orders, que valida que pertenezca al usuario."""
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(
+            f"{ORDERS_URL}/pedidos/{pedido_id}",
+            headers={"x-internal-secret": INTERNAL_SECRET, "x-user-verified": usuario or ""}
+        )
+    if resp.status_code != 200:
+        raise HTTPException(status_code=resp.status_code, detail=resp.json().get("detail", "Error en Orders"))
+    return resp.json()
 
 
 @app.post("/api/payments/crear-preferencia", dependencies=[Depends(validar_origen_gateway)])
@@ -57,33 +54,16 @@ async def crear_preferencia_mp(
         print("[PAYMENTS-BACKEND][ERROR] MP_ACCESS_TOKEN no configurado en .env")
         raise HTTPException(status_code=500, detail="Token de Mercado Pago no configurado en el servidor")
 
-    if datos.total <= 0:
-        raise HTTPException(status_code=400, detail="El monto total del pedido debe ser mayor a $0")
+    pedido = await leer_pedido(datos.pedido_id, x_user_verified)
+    if pedido["estado"] != "pendiente_pago":
+        raise HTTPException(status_code=400, detail=f"El pedido está en estado '{pedido['estado']}'")
+    if not pedido["items"]:
+        raise HTTPException(status_code=400, detail="Pedido antiguo sin detalle: anúlalo y crea uno nuevo")
 
-    items_validos = [
-        item for item in (datos.items or [])
-        if item.cantidad > 0 and item.precio > 0
+    mp_items = [
+        {"title": i["nombre"], "quantity": i["cantidad"], "unit_price": i["precio"], "currency_id": "CLP"}
+        for i in pedido["items"]
     ]
-
-    if items_validos:
-        mp_items = [
-            {
-                "title": item.nombre,
-                "quantity": int(item.cantidad),
-                "unit_price": int(round(item.precio)),
-                "currency_id": "CLP"
-            }
-            for item in items_validos
-        ]
-    else:
-        mp_items = [
-            {
-                "title": f"Pedido Big Bite #{datos.pedido_id[:8]}",
-                "quantity": 1,
-                "unit_price": int(round(datos.total)),
-                "currency_id": "CLP"
-            }
-        ]
 
     url_retorno = (datos.back_url or "http://localhost/index.php").strip()
 
@@ -138,6 +118,9 @@ async def confirmar_pago_mp(
         raise HTTPException(status_code=500, detail="Token de Mercado Pago no configurado en el servidor")
 
     payment_id_limpio = confirmacion.payment_id.strip()
+    if not payment_id_limpio.isdigit():
+        raise HTTPException(status_code=400, detail="Identificador de pago inválido")
+    pedido = await leer_pedido(confirmacion.pedido_id, x_user_verified)
     print(f"[PAYMENTS-BACKEND][MERCADOPAGO] Verificando pago ID {payment_id_limpio} contra API oficial...")
 
     async with httpx.AsyncClient(timeout=15.0) as client:
@@ -159,8 +142,12 @@ async def confirmar_pago_mp(
         if estado_mp != "approved":
             raise HTTPException(status_code=400, detail=f"El pago no está aprobado (estado actual: {estado_mp})")
 
-        if ref_externa and ref_externa != confirmacion.pedido_id:
+        if ref_externa != confirmacion.pedido_id:
             raise HTTPException(status_code=400, detail="El comprobante de pago no corresponde a esta orden")
+
+        monto = datos_pago.get("transaction_amount")
+        if datos_pago.get("currency_id") != "CLP" or monto != pedido["total"]:
+            raise HTTPException(status_code=400, detail="El monto pagado no coincide con el pedido")
 
         # Comunicación inter-microservicio: Payments -> Orders
         print(f"[PAYMENTS-BACKEND][INTER-SERVICIO] Notificando pago aprobado a Orders Service ({confirmacion.pedido_id})...")
@@ -168,8 +155,10 @@ async def confirmar_pago_mp(
             f"{ORDERS_URL}/pedidos/{confirmacion.pedido_id}/pagar",
             headers={
                 "x-internal-secret": INTERNAL_SECRET,
+                "x-payments-secret": PAYMENTS_SECRET,
                 "x-user-verified": x_user_verified or ""
-            }
+            },
+            json={"payment_id": payment_id_limpio, "monto": pedido["total"]}
         )
 
         if resp_orders.status_code != 200:

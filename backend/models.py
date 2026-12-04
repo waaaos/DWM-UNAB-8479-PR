@@ -1,6 +1,6 @@
 from sqlalchemy import Column, Integer, String, Float, ForeignKey
-from pydantic import BaseModel
-from typing import List
+from pydantic import BaseModel, Field
+from typing import List, Optional
 from database import Base
 
 # --- MODELOS ORM (Base de Datos) ---
@@ -24,6 +24,26 @@ class PedidoDB(Base):
     total = Column(Integer)
     estado = Column(String)
 
+class PedidoItemDB(Base):
+    __tablename__ = "pedido_items"
+    id = Column(Integer, primary_key=True)
+    pedido_id = Column(String, ForeignKey("pedidos.id"), index=True)
+    nombre = Column(String)
+    categoria = Column(String)
+    precio = Column(Integer)
+    cantidad = Column(Integer)
+
+class PagoDB(Base):
+    __tablename__ = "pagos"
+    payment_id = Column(String, primary_key=True)
+    pedido_id = Column(String, ForeignKey("pedidos.id"), index=True)
+    monto = Column(Integer)
+
+class AnulacionDB(Base):
+    __tablename__ = "anulaciones"
+    pedido_id = Column(String, ForeignKey("pedidos.id"), primary_key=True)
+    motivo = Column(String)
+
 # --- ESQUEMAS PYDANTIC (Entrada/Salida) ---
 class ClienteRegistro(BaseModel):
     nombre: str
@@ -37,10 +57,15 @@ class ClienteLogin(BaseModel):
 
 class ItemCarrito(BaseModel):
     nombre: str
-    precio: int
-    cantidad: int
+    cantidad: int = Field(gt=0, le=50)
 
 class PedidoWeb(BaseModel):
-    cliente_correo: str
-    items: List[ItemCarrito]
-    total: int
+    # El precio y el total NO se reciben: se calculan desde la tabla productos
+    items: List[ItemCarrito] = Field(min_length=1)
+
+class RegistroPago(BaseModel):
+    payment_id: str
+    monto: int
+
+class Anulacion(BaseModel):
+    motivo: str = Field(min_length=3, max_length=300)
