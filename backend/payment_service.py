@@ -171,3 +171,27 @@ async def confirmar_pago_mp(
         "payment_id": payment_id_limpio,
         "estado": "pagado"
     }
+
+class Sincronizacion(BaseModel):
+    pedido_id: str
+
+
+@app.post("/api/payments/sincronizar", dependencies=[Depends(validar_origen_gateway)])
+async def sincronizar_pago(datos: Sincronizacion, x_user_verified: str = Header(None)):
+    await leer_pedido(datos.pedido_id, x_user_verified)  # valida el dueño
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(
+            f"{MP_API_BASE}/v1/payments/search",
+            headers={"Authorization": f"Bearer {MP_ACCESS_TOKEN}"},
+            params={"external_reference": datos.pedido_id}
+        )
+    if resp.status_code != 200:
+        raise HTTPException(status_code=502, detail="No se pudo consultar Mercado Pago")
+
+    for pago in resp.json().get("results", []):
+        if pago.get("status") == "approved":
+            confirmacion = ConfirmacionPagoMP(pedido_id=datos.pedido_id, payment_id=str(pago["id"]))
+            return await confirmar_pago_mp(confirmacion, x_user_verified)
+
+    return {"estado": "pendiente_pago"}

@@ -385,8 +385,8 @@ async function anularPedidoPorId(pedidoId) {
     }
 
     const motivo = prompt("Anulación de pedido. Indique el motivo:");
-    if (!motivo || motivo.trim() === "") {
-        return mostrarAlerta("Operación cancelada. Es obligatorio indicar un motivo.");
+    if (!motivo || motivo.trim().length < 3) {
+        return mostrarAlerta("Operación cancelada. El motivo debe tener al menos 3 caracteres.");
     }
 
     try {
@@ -407,14 +407,17 @@ async function anularPedidoPorId(pedidoId) {
             mostrarAlerta(`Pedido anulado exitosamente.\nMotivo registrado: ${motivo}`);
             cargarMisPedidos();
         } else {
-            mostrarAlerta("Error al anular: " + (data.detail || "No se pudo anular el pedido"));
+            const detalle = Array.isArray(data.detail)
+                ? data.detail.map(d => d.msg).join(", ")
+                : data.detail;
+            mostrarAlerta("Error al anular: " + (detalle || "No se pudo anular el pedido"));
         }
     } catch (error) {
         mostrarAlerta("Error de conexión con el API Gateway.");
     }
 }
 
-async function cargarMisPedidos() {
+async function cargarMisPedidos(sincronizar = true) {
     const cuerpo = document.getElementById('cuerpoMisPedidos');
     if (!cuerpo) return;
 
@@ -443,6 +446,18 @@ async function cargarMisPedidos() {
         }
 
         const pedidos = data.pedidos || [];
+
+        const pendientes = pedidos.filter(p => p.estado === 'pendiente_pago');
+        if (sincronizar && pendientes.length) {
+            await Promise.all(pendientes.map(p =>
+                fetch(`${API_GATEWAY}/payments/sincronizar`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({ pedido_id: p.id })
+                }).catch(() => null)
+            ));
+            return cargarMisPedidos(false);
+        }
         if (pedidos.length === 0) {
             cuerpo.className = 'modal-body text-center py-5';
             cuerpo.innerHTML = `
