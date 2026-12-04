@@ -4,8 +4,8 @@ from fastapi import FastAPI, HTTPException, Depends, Header
 from sqlalchemy.orm import Session
 from passlib.context import CryptContext
 from config import requerida
-from database import engine, Base, get_db
-import models
+import models_clients as models
+from models_clients import Base, engine, get_db
 
 Base.metadata.create_all(bind=engine)
 
@@ -57,6 +57,14 @@ def login_cliente(credenciales: models.ClienteLogin, db: Session = Depends(get_d
     token = jwt.encode(payload, SECRET_KEY, algorithm="HS256")
     print(f"[AUTH-SERVICE][AUTORIZADO] Token JWT emitido exitosamente para: {cliente.correo}")
     return {"mensaje": "Login exitoso", "usuario": cliente.nombre, "token": token}
+
+@app.get("/api/clients/me", dependencies=[Depends(validar_origen_gateway)])
+def mi_perfil(x_user_verified: str = Header(None), db: Session = Depends(get_db)):
+    cliente = db.query(models.ClienteDB).filter(models.ClienteDB.correo == x_user_verified).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    return {"nombre": cliente.nombre, "correo": cliente.correo}  # nunca el hash
+
 
 @app.get("/api/clients/verify")
 def verificar_token(authorization: str = Header(None)):

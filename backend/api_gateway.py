@@ -35,6 +35,9 @@ async def gateway_enrutador(service: str, path: str, request: Request):
     if any(c in path for c in ("?", "#", "..")) or (service == "orders" and path.rstrip("/").endswith("/pagar")):
         raise HTTPException(status_code=404, detail="Ruta no autorizada en el Gateway")
 
+    if service == "inventory" and path.startswith("reservas"):
+        raise HTTPException(status_code=404, detail="Ruta no autorizada en el Gateway")
+
     if service not in SERVICIOS_PRIVADOS:
         print(f"[API-GATEWAY][ERROR] Servicio desconocido: {service}")
         raise HTTPException(status_code=404, detail="Ruta no autorizada en el Gateway")

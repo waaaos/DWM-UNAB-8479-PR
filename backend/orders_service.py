@@ -1,15 +1,30 @@
+import os
 import uuid
+import httpx
 from fastapi import FastAPI, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from config import requerida
-from database import engine, Base, get_db
-import models
+import models_orders as models
+from models_orders import Base, engine, get_db
 
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Orders Service - Big Bite")
 INTERNAL_SECRET = requerida("INTERNAL_API_SECRET")
 PAYMENTS_SECRET = requerida("PAYMENTS_SECRET")
+INVENTORY_SECRET = requerida("INVENTORY_SECRET")
+INVENTORY_URL = os.getenv("INVENTORY_URL", "http://localhost:8002/api/inventory")
+
+
+def llamar_inventory(ruta: str, cuerpo: dict = None) -> dict:
+    try:
+        r = httpx.post(f"{INVENTORY_URL}{ruta}", json=cuerpo,
+                       headers={"x-inventory-secret": INVENTORY_SECRET}, timeout=5.0)
+    except httpx.RequestError:
+        raise HTTPException(status_code=503, detail="Inventory no disponible, intenta más tarde")
+    if r.status_code != 200:
+        raise HTTPException(status_code=r.status_code, detail=r.json().get("detail", "Error en Inventory"))
+    return r.json()
 
 
 def validar_origen_gateway(x_internal_secret: str = Header(None)):
@@ -41,22 +56,22 @@ def confirmar_compra(
         raise HTTPException(status_code=401, detail="Usuario no identificado")
 
     pedido_id = str(uuid.uuid4())
-    total = 0
-    for item in pedido.items:
-        producto = db.query(models.ProductoDB).filter(models.ProductoDB.nombre == item.nombre).first()
-        if not producto:
-            raise HTTPException(status_code=400, detail=f"Producto no existe: {item.nombre}")
-        total += producto.precio * item.cantidad
-        db.add(models.PedidoItemDB(
-            pedido_id=pedido_id,
-            nombre=producto.nombre,
-            categoria=producto.categoria,
-            precio=producto.precio,
-            cantidad=item.cantidad
-        ))
+    # Inventory valida existencias, reserva y entrega los precios oficiales
+    reserva = llamar_inventory("/reservas", {
+        "pedido_id": pedido_id,
+        "items": [i.model_dump() for i in pedido.items]
+    })
+    total = sum(i["precio"] * i["cantidad"] for i in reserva["items"])
 
-    db.add(models.PedidoDB(id=pedido_id, cliente_correo=x_user_verified, total=total, estado="pendiente_pago"))
-    db.commit()
+    try:
+        for item in reserva["items"]:
+            db.add(models.PedidoItemDB(pedido_id=pedido_id, **item))
+        db.add(models.PedidoDB(id=pedido_id, cliente_correo=x_user_verified, total=total, estado="pendiente_pago"))
+        db.commit()
+    except Exception:
+        db.rollback()
+        llamar_inventory(f"/reservas/{pedido_id}/liberar")  # compensación
+        raise
     print(f"[ORDERS-BACKEND][PERSISTENCIA] Pedido {pedido_id} creado (Total: ${total})")
     return {"mensaje": "Pedido creado exitosamente", "pedido_id": pedido_id, "total": total}
 
@@ -136,6 +151,7 @@ def anular_pedido(
     pedido = pedido_propio(db, pedido_id, x_user_verified)
     if pedido.estado != "pendiente_pago":
         raise HTTPException(status_code=400, detail=f"No se puede anular un pedido en estado '{pedido.estado}'")
+    llamar_inventory(f"/reservas/{pedido_id}/liberar")  # devuelve el stock
     pedido.estado = "anulado"
     db.add(models.AnulacionDB(pedido_id=pedido_id, motivo=anulacion.motivo))
     db.commit()
