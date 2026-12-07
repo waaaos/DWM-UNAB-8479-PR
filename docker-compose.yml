@@ -1,0 +1,76 @@
+# Uso: docker compose --env-file backend/.env up --build
+# Cada servicio recibe solo los secretos que necesita.
+x-python: &python
+  build: ./backend
+  image: bigbite-backend
+  restart: unless-stopped
+
+services:
+  clients:
+    <<: *python
+    command: uvicorn clients_service:app --host 0.0.0.0 --port 8001
+    environment:
+      CLIENTS_DATABASE_URL: sqlite:////data/clients.db
+      SECRET_KEY: ${SECRET_KEY:?falta SECRET_KEY}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?falta INTERNAL_API_SECRET}
+    volumes: [clients-data:/data]
+
+  inventory:
+    <<: *python
+    command: sh -c "python seed.py && uvicorn inventory_service:app --host 0.0.0.0 --port 8002"
+    environment:
+      INVENTORY_DATABASE_URL: sqlite:////data/inventory.db
+      INVENTORY_SECRET: ${INVENTORY_SECRET:?falta INVENTORY_SECRET}
+    volumes: [inventory-data:/data]
+
+  orders:
+    <<: *python
+    command: uvicorn orders_service:app --host 0.0.0.0 --port 8003
+    environment:
+      ORDERS_DATABASE_URL: sqlite:////data/orders.db
+      INVENTORY_URL: http://inventory:8002/api/inventory
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?falta INTERNAL_API_SECRET}
+      INVENTORY_SECRET: ${INVENTORY_SECRET:?falta INVENTORY_SECRET}
+      PAYMENTS_SECRET: ${PAYMENTS_SECRET:?falta PAYMENTS_SECRET}
+    volumes: [orders-data:/data]
+    depends_on: [inventory]
+
+  payments:
+    <<: *python
+    command: uvicorn payment_service:app --host 0.0.0.0 --port 8004
+    environment:
+      ORDERS_URL: http://orders:8003/api/orders
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?falta INTERNAL_API_SECRET}
+      PAYMENTS_SECRET: ${PAYMENTS_SECRET:?falta PAYMENTS_SECRET}
+      MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+    depends_on: [orders]
+
+  gateway:
+    <<: *python
+    command: uvicorn api_gateway:app --host 0.0.0.0 --port 8000
+    environment:
+      CLIENTS_URL: http://clients:8001/api/clients
+      INVENTORY_URL: http://inventory:8002/api/inventory
+      ORDERS_URL: http://orders:8003/api/orders
+      PAYMENTS_URL: http://payments:8004/api/payments
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?falta INTERNAL_API_SECRET}
+    ports: ["8000:8000"]
+    depends_on: [clients, inventory, orders, payments]
+
+  graphql:
+    build: ./backend/graphql-gateway
+    restart: unless-stopped
+    environment:
+      GATEWAY_URL: http://gateway:8000/api
+    ports: ["4000:4000"]
+    depends_on: [gateway]
+
+  tracking:
+    <<: *python
+    command: python grpc_server_analytics.py
+    ports: ["50051:50051"]
+
+volumes:
+  clients-data:
+  inventory-data:
+  orders-data:

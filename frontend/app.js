@@ -249,6 +249,9 @@ async function confirmarCompra() {
     const totalPedido = itemsPedido.reduce((sum, item) => sum + (item.precio * item.cantidad), 0);
     const correoCliente = localStorage.getItem('bb_correo');
 
+    // Se abre aquí, dentro del clic, para que el navegador no bloquee la pestaña
+    const ventanaPago = abrirPestanaPago();
+
     try {
         // Paso 1: Crear orden en Orders Service (estado: pendiente_pago)
         const response = await fetch(`${API_GATEWAY}/orders/pedidos`, {
@@ -266,21 +269,35 @@ async function confirmarCompra() {
 
         const data = await response.json();
         if (!response.ok) {
+            if (ventanaPago) ventanaPago.close();
             return mostrarAlerta("Error al crear pedido: " + (data.detail || "No autorizado"));
         }
 
         localStorage.setItem('bb_ultima_venta_id', data.pedido_id);
 
         // Paso 2: Generar preferencia en Payments Service y redirigir a Mercado Pago
-        await iniciarPagoMercadoPago(data.pedido_id, itemsPedido, totalPedido);
+        await iniciarPagoMercadoPago(data.pedido_id, itemsPedido, totalPedido, ventanaPago);
     } catch (error) {
+        if (ventanaPago) ventanaPago.close();
         mostrarAlerta("Error de red al conectar con el API Gateway.");
     }
 }
 
-async function iniciarPagoMercadoPago(pedidoId, items, total) {
+function abrirPestanaPago() {
+    const ventana = window.open('', '_blank');
+    if (ventana) {
+        ventana.opener = null;
+        ventana.document.title = 'Mercado Pago';
+        ventana.document.body.innerText = 'Conectando con Mercado Pago...';
+    }
+    return ventana; // null si el navegador bloqueó la ventana emergente
+}
+
+async function iniciarPagoMercadoPago(pedidoId, items, total, ventana = null) {
+    if (!ventana) ventana = abrirPestanaPago();
     const token = localStorage.getItem('bb_token');
     if (!usuarioLogueado || !token) {
+        if (ventana) ventana.close();
         return mostrarAlerta("Debes iniciar sesión para procesar el pago.");
     }
 
@@ -304,14 +321,22 @@ async function iniciarPagoMercadoPago(pedidoId, items, total) {
         const dataPago = await respPago.json();
         if (respPago.ok && (dataPago.sandbox_init_point || dataPago.init_point)) {
             if (items.length) vaciarCarrito();
-            window.location.href = dataPago.sandbox_init_point || dataPago.init_point;
+            const enlace = dataPago.sandbox_init_point || dataPago.init_point;
+            if (ventana) {
+                ventana.location.href = enlace;
+                mostrarAlerta('Completa el pago en la pestaña de Mercado Pago. Luego abre "Mis pedidos" para ver el estado.');
+            } else {
+                window.location.href = enlace; // respaldo si se bloqueó la pestaña
+            }
         } else {
+            if (ventana) ventana.close();
             mostrarAlerta(
                 `Orden #${pedidoId.slice(0, 8)} registrada como pendiente, pero falló la pasarela: ` +
                 (dataPago.detail || "No se pudo obtener enlace de Mercado Pago")
             );
         }
     } catch (error) {
+        if (ventana) ventana.close();
         mostrarAlerta("Error de conexión con el servicio de pagos (Puerto 8004).");
     }
 }

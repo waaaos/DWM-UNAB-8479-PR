@@ -9,5 +9,5 @@ httpx
 python-dotenv
 grpcio
 grpcio-tools
-protobuf
+protobuf>=7.35.1
 pytest
