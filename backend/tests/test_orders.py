@@ -107,9 +107,9 @@ def test_cada_servicio_tiene_su_propia_base():
     import models_clients, models_inventory, models_orders
     models_clients.Base.metadata.create_all(models_clients.engine)
     tablas = lambda m: set(inspect(m.engine).get_table_names())
-    assert tablas(models_clients) == {"clientes"}
+    assert tablas(models_clients) == {"clientes", "direcciones"}
     assert tablas(models_inventory) == {"productos", "stock", "reservas"}
-    assert tablas(models_orders) == {"pedidos", "pedido_items", "pagos", "anulaciones", "resenas"}
+    assert tablas(models_orders) == {"pedidos", "pedido_items", "pagos", "anulaciones", "resenas", "reembolsos"}
 
 
 def test_perfil_no_expone_el_hash():

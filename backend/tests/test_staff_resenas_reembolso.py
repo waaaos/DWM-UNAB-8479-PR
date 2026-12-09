@@ -211,52 +211,67 @@ def test_no_se_puede_pagar_un_pedido_vencido():
     assert "anulado" in r.json()["detail"]
 
 
-# ---------- Reembolso ----------
+# ---------- Reembolso (el cliente solicita, el staff resuelve) ----------
 
-def test_reembolso_de_pedido_pagado_devuelve_dinero_y_stock():
+STAFF = usuario("staff@test.cl", "staff")
+
+
+def solicitar(pedido_id, correo, motivo="Me equivoqué de pedido"):
+    return orders.post(f"/api/orders/pedidos/{pedido_id}/reembolso", headers=usuario(correo), json={"motivo": motivo})
+
+
+def resolver(pedido_id, accion="aprobar", nota=None, headers=STAFF):
+    return orders.put(f"/api/orders/admin/pedidos/{pedido_id}/reembolso", headers=headers,
+                      json={"accion": accion, "nota": nota})
+
+
+def test_reembolso_aprobado_por_staff_devuelve_dinero_y_stock():
     antes = stock("Lata Sprite 350cc")
     pedido = crear_pedido("cliente-g@test.cl", "Lata Sprite 350cc", 2)
     pagar(pedido, "cliente-g@test.cl")
     assert stock("Lata Sprite 350cc") == antes - 2
+    pid = pedido["pedido_id"]
 
-    r = orders.put(f"/api/orders/pedidos/{pedido['pedido_id']}/reembolsar",
-                   headers=usuario("cliente-g@test.cl"), json={"motivo": "Me equivoqué de pedido"})
+    # Solo es una solicitud: no se devuelve nada todavía
+    cuantos = len(reembolsos_pedidos)
+    assert solicitar(pid, "cliente-g@test.cl").status_code == 200
+    assert len(reembolsos_pedidos) == cuantos and stock("Lata Sprite 350cc") == antes - 2
+    assert orders.get(f"/api/orders/pedidos/{pid}", headers=usuario("cliente-g@test.cl")).json()["estado"] == "pagado"
+
+    r = resolver(pid, "aprobar")
     assert r.status_code == 200
     assert r.json()["estado"] == "reembolsado"
     assert reembolsos_pedidos[-1][0] == "/reembolsos"
     assert reembolsos_pedidos[-1][1]["monto"] == pedido["total"]
     assert stock("Lata Sprite 350cc") == antes
 
-    detalle = orders.get(f"/api/orders/pedidos/{pedido['pedido_id']}", headers=usuario("cliente-g@test.cl")).json()
+    detalle = orders.get(f"/api/orders/pedidos/{pid}", headers=usuario("cliente-g@test.cl")).json()
     assert detalle["estado"] == "reembolsado"
-    # No se puede reembolsar dos veces
-    otra = orders.put(f"/api/orders/pedidos/{pedido['pedido_id']}/reembolsar",
-                      headers=usuario("cliente-g@test.cl"), json={"motivo": "Otra vez"})
-    assert otra.status_code == 400
+    # No se puede aprobar ni solicitar de nuevo
+    assert resolver(pid, "aprobar").status_code == 400
+    assert solicitar(pid, "cliente-g@test.cl", "Otra vez").status_code == 400
 
 
-def test_si_mercado_pago_falla_el_pedido_sigue_pagado():
+def test_si_mercado_pago_falla_el_pedido_sigue_pagado_y_la_solicitud_pendiente():
     pedido = crear_pedido("cliente-h@test.cl")
     pagar(pedido, "cliente-h@test.cl")
+    pid = pedido["pedido_id"]
+    solicitar(pid, "cliente-h@test.cl", "Prueba de fallo")
     falla_payments["activa"] = True
     try:
-        r = orders.put(f"/api/orders/pedidos/{pedido['pedido_id']}/reembolsar",
-                       headers=usuario("cliente-h@test.cl"), json={"motivo": "Prueba de fallo"})
+        r = resolver(pid, "aprobar")
     finally:
         falla_payments["activa"] = False
     assert r.status_code == 502
-    detalle = orders.get(f"/api/orders/pedidos/{pedido['pedido_id']}", headers=usuario("cliente-h@test.cl")).json()
-    assert detalle["estado"] == "pagado"
+    detalle = orders.get(f"/api/orders/pedidos/{pid}", headers=usuario("cliente-h@test.cl")).json()
+    assert detalle["estado"] == "pagado" and detalle["reembolso"]["estado"] == "pendiente"
+    assert resolver(pid, "aprobar").status_code == 200  # reintento una vez que Mercado Pago responde
 
 
-def test_no_se_reembolsa_un_pedido_pendiente_ni_ajeno():
+def test_no_se_solicita_reembolso_de_un_pedido_pendiente_ni_ajeno():
     pedido = crear_pedido("cliente-i@test.cl")
-    pendiente = orders.put(f"/api/orders/pedidos/{pedido['pedido_id']}/reembolsar",
-                           headers=usuario("cliente-i@test.cl"), json={"motivo": "No pagado"})
-    assert pendiente.status_code == 400
-    ajeno = orders.put(f"/api/orders/pedidos/{pedido['pedido_id']}/reembolsar",
-                       headers=usuario("intruso@test.cl"), json={"motivo": "Intento ajeno"})
-    assert ajeno.status_code == 403
+    assert solicitar(pedido["pedido_id"], "cliente-i@test.cl", "No pagado").status_code == 400
+    assert solicitar(pedido["pedido_id"], "intruso@test.cl", "Intento ajeno").status_code == 403
 
 
 # ---------- Reseñas ----------
@@ -310,8 +325,8 @@ def test_staff_lee_pedido_ajeno_pero_no_opera_sobre_el():
     assert orders.put(f"/api/orders/pedidos/{pid}/pagar", headers={**staff, **SECRETO_PAGOS},
                       json={"payment_id": "880001", "monto": pedido["total"]}).status_code == 403
     pagar(pedido, "cliente-m@test.cl")
-    assert orders.put(f"/api/orders/pedidos/{pid}/reembolsar", headers=staff,
-                      json={"motivo": "intento de staff"}).status_code == 403
+    assert orders.post(f"/api/orders/pedidos/{pid}/reembolso", headers=staff,
+                       json={"motivo": "intento de staff"}).status_code == 403
     assert orders.post("/api/orders/resenas", headers=staff,
                        json={"pedido_id": pid, "calificacion": 5}).status_code == 403
 

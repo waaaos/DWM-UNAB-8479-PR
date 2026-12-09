@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 import jwt
 from fastapi import FastAPI, HTTPException, Depends, Header, Request
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from passlib.context import CryptContext
 from config import requerida
@@ -79,6 +80,14 @@ def registrar_cliente(cliente: models.ClienteRegistro, db: Session = Depends(get
         rol="cliente"  # el rol nunca viene del cliente
     )
     db.add(nuevo_cliente)
+    # La dirección del registro pasa a ser el primer domicilio de entrega
+    try:
+        principal = models.DireccionNueva(
+            etiqueta="Principal", direccion=cliente.direccion or "", comuna=cliente.comuna or "",
+            provincia=cliente.provincia, region=cliente.region, telefono=cliente.telefono or "")
+        db.add(models.DireccionDB(cliente_correo=cliente.correo, **principal.model_dump()))
+    except ValidationError:
+        pass  # registro sin datos de contacto completos: se agregan después desde el carrito
     db.commit()
     print(f"[AUTH-SERVICE][PERSISTENCIA] Nuevo usuario INSERTADO en tabla 'clientes': {cliente.correo}")
     return {"mensaje": "Registro exitoso", "status": "ok"}
@@ -131,3 +140,53 @@ def verificar_token(authorization: str = Header(None)):
     except jwt.InvalidTokenError:
         print("[AUTH-SERVICE][DENEGADO] Firma de token inválida.")
         raise HTTPException(status_code=401, detail="Token inválido")
+
+
+MAX_DIRECCIONES = 5
+
+
+def direccion_json(d) -> dict:
+    return {"id": d.id, "etiqueta": d.etiqueta or "", "direccion": d.direccion, "comuna": d.comuna,
+            "provincia": d.provincia, "region": d.region, "telefono": d.telefono}
+
+
+def exigir_usuario(x_user_verified: str):
+    if not x_user_verified:
+        raise HTTPException(status_code=401, detail="Usuario no identificado")
+
+
+@app.get("/api/clients/direcciones", dependencies=[Depends(validar_origen_gateway)])
+def listar_direcciones(x_user_verified: str = Header(None), db: Session = Depends(get_db)):
+    exigir_usuario(x_user_verified)
+    filas = db.query(models.DireccionDB).filter(
+        models.DireccionDB.cliente_correo == x_user_verified).order_by(models.DireccionDB.id).all()
+    return {"direcciones": [direccion_json(d) for d in filas]}
+
+
+@app.post("/api/clients/direcciones", dependencies=[Depends(validar_origen_gateway)])
+def agregar_direccion(nueva: models.DireccionNueva, x_user_verified: str = Header(None), db: Session = Depends(get_db)):
+    exigir_usuario(x_user_verified)
+    propias = db.query(models.DireccionDB).filter(models.DireccionDB.cliente_correo == x_user_verified).all()
+    for d in propias:  # misma dirección y comuna: no se duplica
+        if d.direccion.lower() == nueva.direccion.lower() and d.comuna.lower() == nueva.comuna.lower():
+            return direccion_json(d)
+    if len(propias) >= MAX_DIRECCIONES:
+        raise HTTPException(status_code=400, detail=f"Puedes guardar hasta {MAX_DIRECCIONES} domicilios; elimina uno para agregar otro")
+    d = models.DireccionDB(cliente_correo=x_user_verified, **nueva.model_dump())
+    d.etiqueta = d.etiqueta or f"Domicilio {len(propias) + 1}"
+    db.add(d)
+    db.commit()
+    db.refresh(d)
+    return direccion_json(d)
+
+
+@app.delete("/api/clients/direcciones/{direccion_id}", dependencies=[Depends(validar_origen_gateway)])
+def eliminar_direccion(direccion_id: int, x_user_verified: str = Header(None), db: Session = Depends(get_db)):
+    exigir_usuario(x_user_verified)
+    d = db.query(models.DireccionDB).filter(
+        models.DireccionDB.id == direccion_id, models.DireccionDB.cliente_correo == x_user_verified).first()
+    if not d:  # inexistente o de otro cliente: misma respuesta
+        raise HTTPException(status_code=404, detail="Domicilio no encontrado")
+    db.delete(d)
+    db.commit()
+    return {"mensaje": "Domicilio eliminado", "id": direccion_id}

@@ -109,7 +109,37 @@
                 <small class="text-light">¡Anímate a probar nuestras monstruosas hamburguesas!</small>
             </li>
         </ul>
-        <div class="mt-4 border-top border-secondary pt-3">
+        <div class="mt-3 border-top border-secondary pt-3" id="bloque-entrega">
+            <p class="fw-bold mb-2">¿Cómo recibes tu pedido?</p>
+            <div class="btn-group w-100 mb-2" role="group" aria-label="Tipo de entrega">
+                <input type="radio" class="btn-check" name="tipoEntrega" id="entregaRetiro" value="retiro" autocomplete="off" checked onchange="actualizarTipoEntregaUI()">
+                <label class="btn btn-outline-warning btn-sm fw-bold" for="entregaRetiro">🏪 Retiro en local</label>
+                <input type="radio" class="btn-check" name="tipoEntrega" id="entregaDomicilio" value="domicilio" autocomplete="off" onchange="actualizarTipoEntregaUI()">
+                <label class="btn btn-outline-warning btn-sm fw-bold" for="entregaDomicilio">🛵 A domicilio</label>
+            </div>
+            <div id="datos-domicilio" class="d-none">
+                <style>#datos-domicilio .form-control::placeholder { color: #adb5bd; opacity: 1; }</style>
+                <label for="entregaDireccionSel" class="form-label small fw-bold mb-1">Domicilio de entrega</label>
+                <select id="entregaDireccionSel" class="form-select form-select-sm bg-dark text-white border-secondary mb-1" onchange="actualizarSelectorDomicilio()"></select>
+                <div id="domicilio-guardado" class="small text-light mb-2"></div>
+                <div id="form-nuevo-domicilio" class="d-none">
+                    <label for="entregaEtiqueta" class="form-label small fw-bold mb-1">Nombre del domicilio (opcional)</label>
+                    <input id="entregaEtiqueta" type="text" maxlength="40" class="form-control form-control-sm bg-dark text-white border-secondary mb-2" placeholder="Ej: Casa de mi mamá, Trabajo">
+                    <label for="entregaDireccion" class="form-label small fw-bold mb-1">Dirección</label>
+                    <input id="entregaDireccion" type="text" maxlength="200" class="form-control form-control-sm bg-dark text-white border-secondary mb-2" placeholder="Ej: Av. Providencia 1234, depto 56" autocomplete="street-address">
+                    <label for="entregaComuna" class="form-label small fw-bold mb-1">Comuna</label>
+                    <input id="entregaComuna" type="text" maxlength="80" class="form-control form-control-sm bg-dark text-white border-secondary mb-2" placeholder="Ej: Providencia">
+                    <label for="entregaTelefono" class="form-label small fw-bold mb-1">Teléfono de contacto</label>
+                    <input id="entregaTelefono" type="tel" maxlength="20" class="form-control form-control-sm bg-dark text-white border-secondary mb-2" placeholder="Ej: +56 9 1234 5678" autocomplete="tel">
+                    <div class="form-check mb-1">
+                        <input class="form-check-input" type="checkbox" id="entregaGuardar" checked>
+                        <label class="form-check-label small" for="entregaGuardar">Guardar este domicilio para próximas compras</label>
+                    </div>
+                </div>
+                <div class="form-text text-light small">El repartidor te llamará al teléfono del domicilio elegido.</div>
+            </div>
+        </div>
+        <div class="mt-3 border-top border-secondary pt-3">
             <h4 class="d-flex justify-content-between"><span>Total:</span><span class="text-warning">$<span id="total-carrito">0</span></span></h4>
             <div class="d-flex flex-column gap-2 mt-3">
                 <div class="d-flex gap-2">
@@ -186,6 +216,10 @@
                     <option value="">Todos los estados</option>
                     <option value="pendiente_pago">Pendiente de pago</option>
                     <option value="pagado">Pagado</option>
+                    <option value="entrega:preparando">Por preparar</option>
+                    <option value="entrega:en_camino">En camino</option>
+                    <option value="entrega:entregado">Entregados</option>
+                    <option value="reembolso:pendiente">Reembolsos por revisar</option>
                     <option value="anulado">Anulado</option>
                     <option value="reembolsado">Reembolsado</option>
                 </select>
@@ -216,5 +250,6 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
 <script src="../app.js"></script>
+<script src="../reembolsos.js"></script>
 </body>
 </html>

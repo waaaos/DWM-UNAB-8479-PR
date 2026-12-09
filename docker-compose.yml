@@ -1,5 +1,3 @@
-# Uso: docker compose --env-file backend/.env up --build
-# Cada servicio recibe solo los secretos que necesita.
 x-python: &python
   build: ./backend
   image: bigbite-backend
@@ -47,6 +45,7 @@ services:
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?falta INTERNAL_API_SECRET}
       PAYMENTS_SECRET: ${PAYMENTS_SECRET:?falta PAYMENTS_SECRET}
       MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+      REEMBOLSO_SIMULADO: ${REEMBOLSO_SIMULADO:-}
     depends_on: [orders]
 
   gateway:

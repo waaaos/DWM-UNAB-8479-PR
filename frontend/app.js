@@ -113,7 +113,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const payload = {
                 nombre: document.getElementById('regNombre').value,
                 correo: document.getElementById('regCorreo').value,
-                password: document.getElementById('regPass').value
+                password: document.getElementById('regPass').value,
+                direccion: document.getElementById('regDireccion').value,
+                comuna: document.getElementById('regComuna').value,
+                provincia: document.getElementById('regProvincia').value,
+                region: document.getElementById('regRegion').value,
+                telefono: document.getElementById('regTelefono').value
             };
 
             try {
@@ -169,6 +174,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function ejecutarLogin() {
+    direccionesCargadas = false;
     usuarioLogueado = true;
     localStorage.setItem('bb_usuario', 'true');
     
@@ -192,6 +198,9 @@ function actualizarUIUsuario() {
 }
 
 function cerrarSesion() {
+    direccionesGuardadas = [];  // los domicilios son de la cuenta: no deben quedar a la vista del siguiente usuario
+    direccionesCargadas = false;
+    if (document.getElementById('entregaDireccionSel')) cargarDirecciones();
     localStorage.removeItem('bb_usuario');
     localStorage.removeItem('bb_nombre_usuario');
     localStorage.removeItem('bb_token');
@@ -231,6 +240,8 @@ function borrarDelCarrito(nombre) {
 
 function vaciarCarrito() {
     carrito = [];
+    const retiro = document.getElementById('entregaRetiro');
+    if (retiro) { retiro.checked = true; actualizarTipoEntregaUI(); }
     actualizarCarritoUI();
 }
 
@@ -273,6 +284,108 @@ function actualizarCarritoUI() {
     document.getElementById('contador-carrito').innerText = c;
 }
 
+// ---------- Tipo de entrega (retiro / domicilio) ----------
+let direccionesGuardadas = [];
+let direccionesCargadas = false;
+
+function actualizarTipoEntregaUI() {
+    const domicilio = document.getElementById('entregaDomicilio');
+    const caja = document.getElementById('datos-domicilio');
+    if (!domicilio || !caja) return;
+    caja.classList.toggle('d-none', !domicilio.checked);
+    if (domicilio.checked && !direccionesCargadas) cargarDirecciones();
+}
+
+async function cargarDirecciones() {
+    const token = localStorage.getItem('bb_token');
+    const selector = document.getElementById('entregaDireccionSel');
+    if (!selector) return;
+    direccionesGuardadas = [];
+    if (usuarioLogueado && token) {
+        try {
+            const response = await fetch(`${API_GATEWAY}/clients/direcciones`, { headers: { 'Authorization': `Bearer ${token}` } });
+            if (response.ok) {
+                direccionesGuardadas = (await response.json()).direcciones || [];
+                direccionesCargadas = true;
+            }
+        } catch (error) { /* sin conexión: queda solo la opción de agregar domicilio */ }
+    }
+    const elegido = selector.value;
+    selector.innerHTML = direccionesGuardadas.map(d =>
+        `<option value="${esc(d.id)}">${esc(d.etiqueta)} — ${esc(d.direccion)}, ${esc(d.comuna)}</option>`).join('') +
+        '<option value="nuevo">➕ Agregar otro domicilio…</option>';
+    const existe = [...selector.options].some(o => o.value === elegido);
+    selector.value = existe ? elegido : (direccionesGuardadas.length ? String(direccionesGuardadas[0].id) : 'nuevo');
+    actualizarSelectorDomicilio();
+}
+
+function actualizarSelectorDomicilio() {
+    const selector = document.getElementById('entregaDireccionSel');
+    const formulario = document.getElementById('form-nuevo-domicilio');
+    const resumen = document.getElementById('domicilio-guardado');
+    if (!selector || !formulario || !resumen) return;
+    const nuevo = selector.value === 'nuevo';
+    formulario.classList.toggle('d-none', !nuevo);
+    const d = direccionesGuardadas.find(x => String(x.id) === selector.value);
+    resumen.innerHTML = d
+        ? `☎ ${esc(d.telefono)} · <button type="button" class="btn btn-link btn-sm text-danger p-0 align-baseline" onclick="eliminarDomicilio(${Number(d.id)})">Eliminar este domicilio</button>`
+        : '';
+}
+
+async function eliminarDomicilio(id) {
+    const token = localStorage.getItem('bb_token');
+    if (!token) return;
+    try {
+        const response = await fetch(`${API_GATEWAY}/clients/direcciones/${encodeURIComponent(id)}`, {
+            method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!response.ok) return mostrarAlerta('No se pudo eliminar el domicilio.');
+        document.getElementById('entregaDireccionSel').value = '';
+        await cargarDirecciones();
+    } catch (error) {
+        mostrarAlerta('Error de red al conectar con el API Gateway.');
+    }
+}
+
+function leerDatosEntrega() {
+    const domicilio = document.getElementById('entregaDomicilio');
+    if (!domicilio || !domicilio.checked) return { tipo_entrega: 'retiro', direccion: null, telefono: null };
+
+    const seleccion = document.getElementById('entregaDireccionSel').value;
+    const guardado = direccionesGuardadas.find(x => String(x.id) === seleccion);
+    if (guardado) {
+        return { tipo_entrega: 'domicilio', direccion: `${guardado.direccion}, ${guardado.comuna}`, telefono: guardado.telefono };
+    }
+
+    // "Agregar otro domicilio": se valida el formulario y, si el cliente quiere, se guarda
+    const valor = id => document.getElementById(id).value.trim();
+    const nuevo = { etiqueta: valor('entregaEtiqueta'), direccion: valor('entregaDireccion'), comuna: valor('entregaComuna'), telefono: valor('entregaTelefono') };
+    if (nuevo.direccion.length < 5) return { error: 'Indica la dirección para la entrega a domicilio.' };
+    if (nuevo.comuna.length < 2) return { error: 'Indica la comuna de la entrega.' };
+    if (nuevo.telefono.replace(/\D/g, '').length < 8) return { error: 'Indica un teléfono de contacto válido para el repartidor.' };
+    return {
+        tipo_entrega: 'domicilio', direccion: `${nuevo.direccion}, ${nuevo.comuna}`, telefono: nuevo.telefono,
+        nuevoDomicilio: document.getElementById('entregaGuardar').checked ? nuevo : null
+    };
+}
+
+async function guardarDomicilio(nuevo, token) {
+    try {
+        const response = await fetch(`${API_GATEWAY}/clients/direcciones`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify(nuevo)
+        });
+        if (response.ok) {
+            ['entregaEtiqueta', 'entregaDireccion', 'entregaComuna', 'entregaTelefono'].forEach(id => document.getElementById(id).value = '');
+            const guardada = await response.json();
+            await cargarDirecciones();
+            document.getElementById('entregaDireccionSel').value = String(guardada.id);
+            actualizarSelectorDomicilio();
+        }
+    } catch (error) { /* guardar es un extra: el pedido sigue igual */ }
+}
+
 async function confirmarCompra() {
     if (carrito.length === 0) return mostrarAlerta("Tu carrito está vacío. ¡Agrega hamburguesas primero!");
     
@@ -284,6 +397,9 @@ async function confirmarCompra() {
         return;
     }
 
+    const entrega = leerDatosEntrega();
+    if (entrega.error) return mostrarAlerta(entrega.error);
+
     const itemsPedido = [...carrito];
     const totalPedido = itemsPedido.reduce((sum, item) => sum + (item.precio * item.cantidad), 0);
     const correoCliente = localStorage.getItem('bb_correo');
@@ -292,6 +408,8 @@ async function confirmarCompra() {
     const ventanaPago = abrirPestanaPago();
 
     try {
+        if (entrega.nuevoDomicilio) await guardarDomicilio(entrega.nuevoDomicilio, token);
+
         // Paso 1: Crear orden en Orders Service (estado: pendiente_pago)
         const response = await fetch(`${API_GATEWAY}/orders/pedidos`, {
             method: 'POST',
@@ -302,7 +420,10 @@ async function confirmarCompra() {
             body: JSON.stringify({
                 cliente_correo: correoCliente,
                 items: itemsPedido,
-                total: totalPedido
+                total: totalPedido,
+                tipo_entrega: entrega.tipo_entrega,
+                direccion: entrega.direccion,
+                telefono: entrega.telefono
             })
         });
 
@@ -310,6 +431,12 @@ async function confirmarCompra() {
         if (!response.ok) {
             if (ventanaPago) ventanaPago.close();
             return mostrarAlerta("Error al crear pedido: " + (data.detail || "No autorizado"));
+        }
+
+        // Si el servicio de pedidos no guardó el domicilio (p. ej. contenedor sin reconstruir), no se sigue al pago
+        if (entrega.tipo_entrega === 'domicilio' && data.tipo_entrega !== 'domicilio') {
+            if (ventanaPago) ventanaPago.close();
+            return mostrarAlerta("El servidor no registró la entrega a domicilio, así que no se cobró nada. Avisa al equipo: el servicio de pedidos está desactualizado.");
         }
 
         localStorage.setItem('bb_ultima_venta_id', data.pedido_id);
@@ -562,6 +689,21 @@ const ETIQUETAS_ESTADO = {
     reembolsado: ['bg-info text-dark', 'reembolsado']
 };
 
+const ETIQUETAS_ENTREGA = {
+    preparando: ['bg-warning text-dark', '👨‍🍳 preparando'],
+    en_camino: ['bg-primary text-white', '🛵 en camino'],
+    entregado: ['bg-success text-white', '✅ entregado']
+};
+
+function badgeEntrega(estado) {
+    const [clase, texto] = ETIQUETAS_ENTREGA[estado] || ['bg-secondary text-white', estado];
+    return `<span class="badge ${clase} text-uppercase px-3 py-2">${esc(texto)}</span>`;
+}
+
+function textoTipoEntrega(p) {
+    return p.tipo_entrega === 'domicilio' ? '🛵 Domicilio' : '🏪 Retiro en local';
+}
+
 function badgeEstado(estado) {
     const [clase, texto] = ETIQUETAS_ESTADO[estado] || ['bg-secondary text-white', estado];
     return `<span class="badge ${clase} text-uppercase px-3 py-2">${esc(texto)}</span>`;
@@ -589,14 +731,27 @@ function tarjetaPedido(p) {
                 <button class="btn btn-success btn-sm fw-bold" onclick="iniciarPagoMercadoPago('${esc(p.id)}', [], ${Number(p.total)})">Pagar</button>
                 <button class="btn btn-outline-danger btn-sm fw-bold" onclick="anularPedidoPorId('${esc(p.id)}')">Anular</button>
             </div>`;
-    } else if (esPagado) {
+    } else if (esPagado && p.estado_entrega !== 'entregado' && !(p.reembolso && p.reembolso.estado === 'pendiente')) {
+        const reintento = p.reembolso && p.reembolso.estado === 'rechazado';
         acciones = `
-            <button class="btn btn-outline-warning btn-sm fw-bold mt-2" onclick="reembolsarPedido('${esc(p.id)}')">Solicitar reembolso</button>`;
+            <button class="btn btn-outline-warning btn-sm fw-bold mt-2" onclick="solicitarReembolso('${esc(p.id)}')">${reintento ? 'Volver a solicitar reembolso' : 'Solicitar reembolso'}</button>`;
     }
 
     let extra = '';
     if (esPendiente && p.expira_en) {
         extra = `<p class="small mb-2 text-warning">⏱ Tiempo para pagar: <strong class="cuenta-regresiva" data-expira="${esc(p.expira_en)}">--:--</strong></p>`;
+    }
+    extra += `<p class="small mb-2"><strong>Entrega:</strong> ${textoTipoEntrega(p)}` +
+        (p.tipo_entrega === 'domicilio' && p.direccion ? ` · ${esc(p.direccion)}` : '') + `</p>`;
+    if (esPagado && p.estado_entrega) {
+        extra += `<p class="small mb-2"><strong>Seguimiento:</strong> ${badgeEntrega(p.estado_entrega)}</p>`;
+    }
+    if (p.reembolso && p.reembolso.estado === 'pendiente') {
+        extra += `<p class="small mb-2 text-warning">⏳ <strong>Reembolso solicitado:</strong> el local lo está revisando. Motivo: ${esc(p.reembolso.motivo)}</p>`;
+    } else if (p.reembolso && p.reembolso.estado === 'rechazado') {
+        extra += `<p class="small mb-2 text-danger">❌ <strong>Reembolso rechazado:</strong> ${esc(p.reembolso.nota)}</p>`;
+    } else if (p.reembolso && p.reembolso.estado === 'aprobado' && p.reembolso.nota) {
+        extra += `<p class="small mb-2"><strong>Nota del local:</strong> ${esc(p.reembolso.nota)}</p>`;
     }
     if (p.motivo && (p.estado === 'anulado' || p.estado === 'reembolsado')) {
         extra += `<p class="small mb-2"><strong>Motivo:</strong> ${esc(p.motivo)}</p>`;
@@ -631,6 +786,8 @@ function tarjetaPedido(p) {
                 </div>
                 <div class="d-flex flex-column align-items-end">
                     ${badgeEstado(p.estado)}
+                    ${esPagado && p.estado_entrega ? `<span class="mt-1">${badgeEntrega(p.estado_entrega)}</span>` : ''}
+                    ${p.reembolso && p.reembolso.estado === 'pendiente' ? '<span class="badge bg-info text-dark text-uppercase px-3 py-2 mt-1">reembolso en revisión</span>' : ''}
                     <button class="btn btn-link btn-sm text-white p-0 mt-1" type="button"
                          data-bs-toggle="collapse" data-bs-target="#detalle-${esc(p.id)}" aria-expanded="false">
                      Ver detalle ▾
@@ -670,29 +827,29 @@ function iniciarCuentasRegresivas() {
 }
 
 function mensajeError(data, porDefecto) {
-    if (Array.isArray(data.detail)) return data.detail.map(d => d.msg).join(', ');
+    if (Array.isArray(data.detail)) return data.detail.map(d => String(d.msg).replace(/^Value error, /, '')).join(', ');
     return data.detail || porDefecto;
 }
 
-async function reembolsarPedido(pedidoId) {
+async function solicitarReembolso(pedidoId) {
     const token = localStorage.getItem('bb_token');
     if (!usuarioLogueado || !token) return mostrarAlerta("Debes iniciar sesión para solicitar un reembolso.");
-    const motivo = prompt("Solicitud de reembolso. Indique el motivo:");
+    const motivo = prompt("Solicitud de reembolso. Cuéntanos el motivo:");
     if (!motivo || motivo.trim().length < 3) {
         return mostrarAlerta("Operación cancelada. El motivo debe tener al menos 3 caracteres.");
     }
     try {
-        const response = await fetch(`${API_GATEWAY}/orders/pedidos/${pedidoId}/reembolsar`, {
-            method: 'PUT',
+        const response = await fetch(`${API_GATEWAY}/orders/pedidos/${encodeURIComponent(pedidoId)}/reembolso`, {
+            method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
             body: JSON.stringify({ motivo: motivo.trim() })
         });
         const data = await response.json();
         if (response.ok) {
-            mostrarAlerta("Reembolso realizado. El dinero vuelve a tu medio de pago." + (data.aviso ? `\n${data.aviso}` : ''));
+            mostrarAlerta("Solicitud enviada. El local la revisará y verás la respuesta en \"Mis pedidos\".");
             cargarMisPedidos(false);
         } else {
-            mostrarAlerta("Error al reembolsar: " + mensajeError(data, "No se pudo reembolsar"));
+            mostrarAlerta("No se pudo solicitar el reembolso: " + mensajeError(data, "Error desconocido"));
         }
     } catch (error) {
         mostrarAlerta("Error de conexión con el API Gateway.");
@@ -765,6 +922,76 @@ async function cargarResenas() {
 }
 
 // ---------- Panel de staff ----------
+// Siguiente paso del seguimiento según el tipo de entrega (el servidor valida lo mismo)
+function accionesEntregaStaff(p) {
+    if (p.estado !== 'pagado' || !p.estado_entrega) {
+        const motivo = p.reembolso && p.reembolso.estado === 'aprobado' ? `<div class="small text-info">Reembolso aprobado</div>` : '';
+        return `<span class="small text-muted">—</span>${motivo}`;
+    }
+    if (p.reembolso && p.reembolso.estado === 'pendiente') {
+        // Mientras se decide el reembolso no se avanza la entrega
+        return `${badgeEntrega(p.estado_entrega)}
+            <div class="small text-warning mt-1">💬 <strong>Pide reembolso:</strong> ${esc(p.reembolso.motivo)}</div>
+            <div class="d-flex gap-1 mt-1">
+                <button class="btn btn-success btn-sm fw-bold py-0" type="button" onclick="resolverReembolso('${esc(p.id)}', 'aprobar')">Aprobar</button>
+                <button class="btn btn-outline-danger btn-sm fw-bold py-0" type="button" onclick="resolverReembolso('${esc(p.id)}', 'rechazar')">Rechazar</button>
+            </div>`;
+    }
+    const siguiente = p.estado_entrega === 'preparando'
+        ? (p.tipo_entrega === 'domicilio' ? ['en_camino', 'Marcar en camino'] : ['entregado', 'Marcar entregado'])
+        : p.estado_entrega === 'en_camino' ? ['entregado', 'Marcar entregado'] : null;
+    const boton = siguiente
+        ? `<button class="btn btn-warning btn-sm fw-bold text-dark mt-1" type="button"
+               onclick="actualizarEstadoEntrega('${esc(p.id)}', '${siguiente[0]}')">${siguiente[1]}</button>`
+        : '';
+    return `${badgeEntrega(p.estado_entrega)}<br>${boton}`;
+}
+
+async function resolverReembolso(pedidoId, accion) {
+    const token = localStorage.getItem('bb_token');
+    if (!token) return mostrarAlerta('Debes iniciar sesión como staff.');
+    let nota = null;
+    if (accion === 'aprobar') {
+        if (!confirm('¿Aprobar el reembolso? Se devuelve el dinero por Mercado Pago, el pedido queda anulado y los productos vuelven al stock.')) return;
+    } else {
+        nota = prompt('Motivo del rechazo (lo verá el cliente):');
+        if (!nota || nota.trim().length < 3) return mostrarAlerta('El rechazo necesita un motivo de al menos 3 caracteres.');
+        nota = nota.trim();
+    }
+    try {
+        const response = await fetch(`${API_GATEWAY}/orders/admin/pedidos/${encodeURIComponent(pedidoId)}/reembolso`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ accion, nota })
+        });
+        const data = await response.json();
+        if (!response.ok) return mostrarAlerta('No se pudo resolver la solicitud: ' + mensajeError(data, 'Error desconocido'));
+        mostrarAlerta(accion === 'aprobar'
+            ? 'Reembolso aprobado: pedido anulado, dinero devuelto y stock repuesto.' + (data.aviso ? `\n${data.aviso}` : '')
+            : 'Solicitud rechazada. El cliente verá el motivo.');
+        cargarPanelStaff();
+    } catch (error) {
+        mostrarAlerta('Error de red al conectar con el API Gateway.');
+    }
+}
+
+async function actualizarEstadoEntrega(pedidoId, estado) {
+    const token = localStorage.getItem('bb_token');
+    if (!token) return mostrarAlerta('Debes iniciar sesión como staff.');
+    try {
+        const response = await fetch(`${API_GATEWAY}/orders/admin/pedidos/${encodeURIComponent(pedidoId)}/estado`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ estado })
+        });
+        const data = await response.json();
+        if (!response.ok) return mostrarAlerta('No se pudo actualizar: ' + mensajeError(data, 'Error desconocido'));
+        cargarPanelStaff();
+    } catch (error) {
+        mostrarAlerta('Error de red al conectar con el API Gateway.');
+    }
+}
+
 async function cargarPanelStaff() {
     const cuerpo = document.getElementById('cuerpoStaff');
     if (!cuerpo) return;
@@ -774,7 +1001,11 @@ async function cargarPanelStaff() {
         return;
     }
     const filtro = document.getElementById('filtroEstadoStaff');
-    const estado = filtro ? filtro.value : '';
+    const valorFiltro = filtro ? filtro.value : '';
+    // "entrega:<estado>" filtra por seguimiento de entrega (solo existe en pedidos pagados)
+    const filtroEntrega = valorFiltro.startsWith('entrega:') ? valorFiltro.slice(8) : '';
+    const filtroReembolso = valorFiltro === 'reembolso:pendiente';  // solicitudes por revisar
+    const estado = (filtroEntrega || filtroReembolso) ? 'pagado' : valorFiltro;
     cuerpo.innerHTML = '<p class="text-warning text-center mb-0">Cargando...</p>';
     try {
         const cabeceras = { 'Authorization': `Bearer ${token}` };
@@ -788,11 +1019,16 @@ async function cargarPanelStaff() {
             cuerpo.innerHTML = `<p class="text-danger mb-0">${esc(mensajeError(pedidos, 'No autorizado'))}</p>`;
             return;
         }
-        const filas = pedidos.pedidos.map(p => `
+        const listaPedidos = pedidos.pedidos.filter(p =>
+            (!filtroEntrega || p.estado_entrega === filtroEntrega) &&
+            (!filtroReembolso || (p.reembolso && p.reembolso.estado === 'pendiente')));
+        const filas = listaPedidos.map(p => `
             <tr>
                 <td class="small text-break">${esc(p.id)}</td>
                 <td class="small">${esc(p.cliente_correo)}</td>
                 <td>${badgeEstado(p.estado)}</td>
+                <td class="small">${textoTipoEntrega(p)}${p.tipo_entrega === 'domicilio' ? `<br>${esc(p.direccion)}<br>☎ ${esc(p.telefono)}` : ''}</td>
+                <td>${accionesEntregaStaff(p)}</td>
                 <td class="text-end">$${Number(p.total).toLocaleString('es-CL')}</td>
                 <td class="small">${formatoFecha(p.creado_en)}</td>
                 <td class="small">${(p.items || []).map(i => `${esc(i.cantidad)}× ${esc(i.nombre)}`).join('<br>')}</td>
@@ -805,18 +1041,18 @@ async function cargarPanelStaff() {
                 </td>
             </tr>
             <tr class="collapse" id="staff-gql-row-${esc(p.id)}">
-                <td colspan="7" class="p-2 border-0">
+                <td colspan="9" class="p-2 border-0">
                     <div id="gql-resumen-staff-${esc(p.id)}"></div>
                 </td>
             </tr>`).join('');
         const filasStock = (stock.productos || []).map(pr => `
             <tr><td>${esc(pr.nombre)}</td><td class="text-end ${pr.stock <= 3 ? 'text-danger fw-bold' : ''}">${esc(pr.stock)}</td></tr>`).join('');
         cuerpo.innerHTML = `
-            <h6 class="text-warning">Pedidos (${pedidos.total})</h6>
+            <h6 class="text-warning">Pedidos (${listaPedidos.length})</h6>
             <div class="table-responsive mb-4" style="max-height: 320px; overflow-y: auto;">
                 <table class="table table-dark table-sm align-middle mb-0">
-                    <thead><tr><th>ID</th><th>Cliente</th><th>Estado</th><th class="text-end">Total</th><th>Fecha</th><th>Detalle</th><th class="text-end">Auditoría</th></tr></thead>
-                    <tbody>${filas || '<tr><td colspan="7" class="text-center">Sin pedidos</td></tr>'}</tbody>
+                    <thead><tr><th>ID</th><th>Cliente</th><th>Pago</th><th>Entrega</th><th>Seguimiento</th><th class="text-end">Total</th><th>Fecha</th><th>Detalle</th><th class="text-end">Auditoría</th></tr></thead>
+                    <tbody>${filas || '<tr><td colspan="9" class="text-center">Sin pedidos</td></tr>'}</tbody>
                 </table>
             </div>
             <h6 class="text-warning">Stock del inventario</h6>
@@ -985,3 +1221,10 @@ async function cargarResumenGraphQL(pedidoId, contenedorId = `gql-resumen-${pedi
         contenedor.innerHTML = `<div class="small text-danger mb-2">GraphQL Gateway no disponible.</div>`;
     }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    const panel = document.getElementById('carritoPanel');
+    if (panel) panel.addEventListener('show.bs.offcanvas', () => {
+        if (document.getElementById('entregaDomicilio')?.checked) cargarDirecciones();
+    });
+});

@@ -15,6 +15,10 @@ from database import agregar_columna
 
 Base.metadata.create_all(bind=engine)
 agregar_columna(engine, "pedidos", "creado_en", "DATETIME", "CURRENT_TIMESTAMP")  # bases anteriores al plazo de pago
+agregar_columna(engine, "pedidos", "tipo_entrega", "VARCHAR", "'retiro'")  # bases anteriores a la entrega a domicilio
+agregar_columna(engine, "pedidos", "direccion", "VARCHAR")
+agregar_columna(engine, "pedidos", "telefono", "VARCHAR")
+agregar_columna(engine, "pedidos", "estado_entrega", "VARCHAR")
 
 RESERVA_MINUTOS = int(os.getenv("RESERVA_MINUTOS", "5"))  # plazo para pagar antes de devolver el stock
 PAYMENTS_URL = os.getenv("PAYMENTS_URL", "http://localhost:8004/api/payments")
@@ -136,10 +140,25 @@ def solo_staff(x_user_rol: str = Header(None)):
         raise HTTPException(status_code=403, detail="Solo el personal autorizado puede ver esto")
 
 
+def datos_entrega(p) -> dict:
+    return {
+        "tipo_entrega": p.tipo_entrega or "retiro",
+        "direccion": p.direccion,
+        "telefono": p.telefono,
+        # Un pedido pagado de antes de este flujo (NULL) se considera en preparación
+        "estado_entrega": (p.estado_entrega or "preparando") if p.estado == "pagado" else None,
+    }
+
+
+def json_reembolso(sol) -> dict:
+    return {"estado": sol.estado, "motivo": sol.motivo, "nota": sol.nota_staff,
+            "solicitado_en": iso(sol.solicitado_en), "resuelto_en": iso(sol.resuelto_en)}
+
+
 def detalle_pedidos(db: Session, pedidos) -> list:
     """Arma pedidos con ítems, motivo de cierre y reseña, con una consulta por tabla."""
     ids = [p.id for p in pedidos]
-    items, motivos, resenas = {}, {}, {}
+    items, motivos, resenas, reembolsos = {}, {}, {}, {}
     if ids:
         for i in db.query(models.PedidoItemDB).filter(models.PedidoItemDB.pedido_id.in_(ids)):
             items.setdefault(i.pedido_id, []).append(
@@ -148,6 +167,8 @@ def detalle_pedidos(db: Session, pedidos) -> list:
             motivos[a.pedido_id] = a.motivo
         for r in db.query(models.ResenaDB).filter(models.ResenaDB.pedido_id.in_(ids)):
             resenas[r.pedido_id] = {"calificacion": r.calificacion, "comentario": r.comentario}
+        for sol in db.query(models.ReembolsoDB).filter(models.ReembolsoDB.pedido_id.in_(ids)):
+            reembolsos[sol.pedido_id] = json_reembolso(sol)
     return [{
         "id": p.id,
         "cliente_correo": p.cliente_correo,
@@ -157,7 +178,9 @@ def detalle_pedidos(db: Session, pedidos) -> list:
         "expira_en": iso(vencimiento(p)) if p.estado == "pendiente_pago" else None,
         "motivo": motivos.get(p.id),
         "resena": resenas.get(p.id),
+        "reembolso": reembolsos.get(p.id),
         "items": items.get(p.id, []),
+        **datos_entrega(p),
     } for p in pedidos]
 
 
@@ -195,7 +218,9 @@ def confirmar_compra(
         for item in reserva["items"]:
             db.add(models.PedidoItemDB(pedido_id=pedido_id, **item))
         db.add(models.PedidoDB(id=pedido_id, cliente_correo=x_user_verified, total=total,
-                               estado="pendiente_pago", creado_en=ahora()))
+                               estado="pendiente_pago", creado_en=ahora(),
+                               tipo_entrega=pedido.tipo_entrega, direccion=pedido.direccion,
+                               telefono=pedido.telefono))
         db.commit()
     except Exception:
         db.rollback()
@@ -203,7 +228,8 @@ def confirmar_compra(
         raise
     print(f"[ORDERS-BACKEND][req_id={req_id}][PERSISTENCIA] Pedido {pedido_id} creado (Total: ${total})")
     return {"mensaje": "Pedido creado exitosamente", "pedido_id": pedido_id, "total": total,
-            "expira_en": iso(ahora() + timedelta(minutes=RESERVA_MINUTOS)), "minutos_para_pagar": RESERVA_MINUTOS}
+            "expira_en": iso(ahora() + timedelta(minutes=RESERVA_MINUTOS)), "minutos_para_pagar": RESERVA_MINUTOS,
+            "tipo_entrega": pedido.tipo_entrega, "direccion": pedido.direccion}
 
 
 @app.get("/api/orders/pedidos/{pedido_id}", dependencies=[Depends(validar_origen_gateway)])
@@ -218,6 +244,7 @@ def obtener_pedido(
     expirar_vencidos(db, request_id=req_id)
     pedido = pedido_propio(db, pedido_id, x_user_verified, permitir_staff=(x_user_rol == "staff"))
     items = db.query(models.PedidoItemDB).filter(models.PedidoItemDB.pedido_id == pedido_id).all()
+    sol = db.query(models.ReembolsoDB).filter(models.ReembolsoDB.pedido_id == pedido_id).first()
     return {
         "id": pedido.id,
         "cliente_correo": pedido.cliente_correo,
@@ -227,7 +254,9 @@ def obtener_pedido(
         "items": [
             {"nombre": i.nombre, "categoria": i.categoria, "precio": i.precio, "cantidad": i.cantidad}
             for i in items
-        ]
+        ],
+        "reembolso": json_reembolso(sol) if sol else None,
+        **datos_entrega(pedido),
     }
 
 
@@ -279,6 +308,7 @@ def marcar_pedido_pagado(
             raise HTTPException(status_code=400, detail=f"No se puede pagar un pedido en estado '{pedido.estado}'")
         db.add(models.PagoDB(payment_id=pago.payment_id, pedido_id=pedido_id, monto=pago.monto))
         pedido.estado = "pagado"
+        pedido.estado_entrega = "preparando"  # al pagar entra a la cocina
         db.commit()
     return {"mensaje": "Pedido marcado como pagado", "pedido_id": pedido_id, "estado": pedido.estado}
 
@@ -302,26 +332,65 @@ def anular_pedido(
     return {"mensaje": "Pedido anulado exitosamente", "pedido_id": pedido_id, "estado": "anulado"}
 
 
-@app.put("/api/orders/pedidos/{pedido_id}/reembolsar", dependencies=[Depends(validar_origen_gateway)])
-def reembolsar_pedido(
+@app.post("/api/orders/pedidos/{pedido_id}/reembolso", dependencies=[Depends(validar_origen_gateway)])
+def solicitar_reembolso(
     pedido_id: str,
     solicitud: models.Anulacion,
+    db: Session = Depends(get_db),
+    x_user_verified: str = Header(None)
+):
+    """El cliente pide el reembolso; no se devuelve nada hasta que el staff lo apruebe."""
+    pedido = pedido_propio(db, pedido_id, x_user_verified)  # staff no pide reembolsos por otros
+    if pedido.estado != "pagado":
+        raise HTTPException(status_code=400, detail=f"Solo se reembolsan pedidos pagados (estado actual: '{pedido.estado}')")
+    if pedido.estado_entrega == "entregado":
+        raise HTTPException(status_code=400, detail="El pedido ya fue entregado; contacta al local para resolverlo")
+    previa = db.query(models.ReembolsoDB).filter(models.ReembolsoDB.pedido_id == pedido_id).first()
+    if previa and previa.estado == "pendiente":
+        raise HTTPException(status_code=409, detail="Ya solicitaste el reembolso de este pedido; está en revisión")
+    # Tras un rechazo se puede volver a solicitar: la nueva solicitud reemplaza a la anterior
+    db.merge(models.ReembolsoDB(pedido_id=pedido_id, estado="pendiente", motivo=solicitud.motivo,
+                                nota_staff=None, solicitado_en=ahora(), resuelto_en=None, resuelto_por=None))
+    db.commit()
+    return {"mensaje": "Solicitud de reembolso enviada. El local la revisará.", "pedido_id": pedido_id, "reembolso": "pendiente"}
+
+
+@app.put("/api/orders/admin/pedidos/{pedido_id}/reembolso", dependencies=[Depends(validar_origen_gateway), Depends(solo_staff)])
+def resolver_reembolso(
+    pedido_id: str,
+    resolucion: models.ResolucionReembolso,
     request: Request,
     db: Session = Depends(get_db),
     x_user_verified: str = Header(None)
 ):
+    """El staff aprueba (anula el pedido, devuelve el dinero y el stock) o rechaza la solicitud."""
     req_id = getattr(request.state, "request_id", "")
-    pedido = pedido_propio(db, pedido_id, x_user_verified)
+    pedido = db.query(models.PedidoDB).filter(models.PedidoDB.id == pedido_id).first()
+    sol = db.query(models.ReembolsoDB).filter(models.ReembolsoDB.pedido_id == pedido_id).first()
+    if not pedido or not sol:
+        raise HTTPException(status_code=404, detail="No hay una solicitud de reembolso para este pedido")
+    if sol.estado != "pendiente":
+        raise HTTPException(status_code=400, detail=f"La solicitud ya fue resuelta ({sol.estado})")
+
+    if resolucion.accion == "rechazar":
+        sol.estado, sol.nota_staff = "rechazado", resolucion.nota
+        sol.resuelto_en, sol.resuelto_por = ahora(), x_user_verified
+        db.commit()
+        return {"mensaje": "Solicitud rechazada", "pedido_id": pedido_id, "reembolso": "rechazado", "estado": pedido.estado}
+
     if pedido.estado != "pagado":
         raise HTTPException(status_code=400, detail=f"Solo se reembolsan pedidos pagados (estado actual: '{pedido.estado}')")
     pago = db.query(models.PagoDB).filter(models.PagoDB.pedido_id == pedido_id).first()
     if not pago:
         raise HTTPException(status_code=409, detail="El pedido no tiene un pago registrado")
 
-    # 1) El dinero primero: si Mercado Pago falla, el pedido sigue pagado y no cambia nada
+    # 1) El dinero primero: si Mercado Pago falla, el pedido sigue pagado y la solicitud pendiente
     llamar_payments("/reembolsos", {"payment_id": pago.payment_id, "monto": pago.monto}, request_id=req_id)
-    pedido.estado = "reembolsado"
-    db.merge(models.AnulacionDB(pedido_id=pedido_id, motivo=solicitud.motivo))
+    pedido.estado = "reembolsado"  # el pedido queda anulado
+    pedido.estado_entrega = None
+    db.merge(models.AnulacionDB(pedido_id=pedido_id, motivo=sol.motivo))
+    sol.estado, sol.nota_staff = "aprobado", resolucion.nota
+    sol.resuelto_en, sol.resuelto_por = ahora(), x_user_verified
     db.commit()
     # 2) Devolución de stock (idempotente); si Inventory no responde se informa
     aviso = None
@@ -330,7 +399,7 @@ def reembolsar_pedido(
     except HTTPException:
         aviso = "Reembolso hecho, pero el stock no pudo devolverse automáticamente"
         print(f"[ORDERS-BACKEND][req_id={req_id}][AVISO] {aviso} (pedido {pedido_id})")
-    return {"mensaje": "Pedido reembolsado", "pedido_id": pedido_id, "estado": "reembolsado", "aviso": aviso}
+    return {"mensaje": "Reembolso aprobado", "pedido_id": pedido_id, "reembolso": "aprobado", "estado": "reembolsado", "aviso": aviso}
 
 
 @app.post("/api/orders/resenas", dependencies=[Depends(validar_origen_gateway)])
@@ -376,3 +445,24 @@ def listar_todos_los_pedidos(request: Request, estado: Optional[str] = None, db:
         consulta = consulta.filter(models.PedidoDB.estado == estado)
     pedidos = consulta.order_by(models.PedidoDB.creado_en.desc()).all()
     return {"total": len(pedidos), "pedidos": detalle_pedidos(db, pedidos)}
+
+
+@app.put("/api/orders/admin/pedidos/{pedido_id}/estado", dependencies=[Depends(validar_origen_gateway), Depends(solo_staff)])
+def actualizar_estado_entrega(pedido_id: str, cambio: models.CambioEstadoEntrega, db: Session = Depends(get_db)):
+    """El staff avanza la entrega de un pedido pagado: preparando -> en_camino -> entregado."""
+    pedido = db.query(models.PedidoDB).filter(models.PedidoDB.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    if pedido.estado != "pagado":
+        raise HTTPException(status_code=400, detail=f"Solo se gestiona la entrega de pedidos pagados (estado actual: '{pedido.estado}')")
+    pendiente = db.query(models.ReembolsoDB).filter(
+        models.ReembolsoDB.pedido_id == pedido_id, models.ReembolsoDB.estado == "pendiente").first()
+    if pendiente:
+        raise HTTPException(status_code=400, detail="El cliente pidió el reembolso: apruébalo o recházalo antes de seguir con la entrega")
+    tipo = pedido.tipo_entrega or "retiro"
+    actual = pedido.estado_entrega or "preparando"
+    if cambio.estado not in models.TRANSICIONES_ENTREGA[tipo].get(actual, []):
+        raise HTTPException(status_code=400, detail=f"No se puede pasar de '{actual}' a '{cambio.estado}' en un pedido de tipo '{tipo}'")
+    pedido.estado_entrega = cambio.estado
+    db.commit()
+    return {"mensaje": "Estado de entrega actualizado", "pedido_id": pedido_id, "estado_entrega": cambio.estado}

@@ -13,6 +13,9 @@ PAYMENTS_SECRET = requerida("PAYMENTS_SECRET")
 MP_ACCESS_TOKEN = os.getenv("MP_ACCESS_TOKEN", "").strip().strip('"').strip("'")
 ORDERS_URL = os.getenv("ORDERS_URL", "http://localhost:8003/api/orders")
 MP_API_BASE = "https://api.mercadopago.com"
+# Modo pruebas: la sandbox de Mercado Pago rechaza las devoluciones (401 "live credentials").
+# Con REEMBOLSO_SIMULADO=true no se llama a Mercado Pago y el reembolso se da por hecho.
+REEMBOLSO_SIMULADO = os.getenv("REEMBOLSO_SIMULADO", "").strip().lower() in ("1", "true", "si", "sí")
 
 
 @app.middleware("http")
@@ -40,6 +43,9 @@ class SolicitudReembolso(BaseModel):
 
 async def reembolsar_en_mp(payment_id: str):
     """Devuelve el pago completo en Mercado Pago (la clave de idempotencia evita doble reembolso)."""
+    if REEMBOLSO_SIMULADO:
+        print(f"[PAYMENTS-BACKEND][SIMULADO] Reembolso del pago {payment_id} simulado: no se llamó a Mercado Pago")
+        return
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(
             f"{MP_API_BASE}/v1/payments/{payment_id}/refunds",
