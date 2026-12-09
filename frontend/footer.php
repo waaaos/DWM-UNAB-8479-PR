@@ -113,9 +113,9 @@
             <p class="fw-bold mb-2">¿Cómo recibes tu pedido?</p>
             <div class="btn-group w-100 mb-2" role="group" aria-label="Tipo de entrega">
                 <input type="radio" class="btn-check" name="tipoEntrega" id="entregaRetiro" value="retiro" autocomplete="off" checked onchange="actualizarTipoEntregaUI()">
-                <label class="btn btn-outline-warning btn-sm fw-bold" for="entregaRetiro">🏪 Retiro en local</label>
+                <label class="btn btn-outline-warning btn-sm fw-bold" for="entregaRetiro">Retiro en local</label>
                 <input type="radio" class="btn-check" name="tipoEntrega" id="entregaDomicilio" value="domicilio" autocomplete="off" onchange="actualizarTipoEntregaUI()">
-                <label class="btn btn-outline-warning btn-sm fw-bold" for="entregaDomicilio">🛵 A domicilio</label>
+                <label class="btn btn-outline-warning btn-sm fw-bold" for="entregaDomicilio">A domicilio</label>
             </div>
             <div id="datos-domicilio" class="d-none">
                 <style>#datos-domicilio .form-control::placeholder { color: #adb5bd; opacity: 1; }</style>

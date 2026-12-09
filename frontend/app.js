@@ -328,7 +328,7 @@ function actualizarSelectorDomicilio() {
     formulario.classList.toggle('d-none', !nuevo);
     const d = direccionesGuardadas.find(x => String(x.id) === selector.value);
     resumen.innerHTML = d
-        ? `☎ ${esc(d.telefono)} · <button type="button" class="btn btn-link btn-sm text-danger p-0 align-baseline" onclick="eliminarDomicilio(${Number(d.id)})">Eliminar este domicilio</button>`
+        ? `${esc(d.telefono)} · <button type="button" class="btn btn-link btn-sm text-danger p-0 align-baseline" onclick="eliminarDomicilio(${Number(d.id)})">Eliminar este domicilio</button>`
         : '';
 }
 
@@ -690,8 +690,8 @@ const ETIQUETAS_ESTADO = {
 };
 
 const ETIQUETAS_ENTREGA = {
-    preparando: ['bg-warning text-dark', '👨‍🍳 preparando'],
-    en_camino: ['bg-primary text-white', '🛵 en camino'],
+    preparando: ['bg-warning text-dark', 'preparando'],
+    en_camino: ['bg-primary text-white', 'en camino'],
     entregado: ['bg-success text-white', '✅ entregado']
 };
 
@@ -701,7 +701,7 @@ function badgeEntrega(estado) {
 }
 
 function textoTipoEntrega(p) {
-    return p.tipo_entrega === 'domicilio' ? '🛵 Domicilio' : '🏪 Retiro en local';
+    return p.tipo_entrega === 'domicilio' ? 'Domicilio' : 'Retiro en local';
 }
 
 function badgeEstado(estado) {
@@ -747,9 +747,9 @@ function tarjetaPedido(p) {
         extra += `<p class="small mb-2"><strong>Seguimiento:</strong> ${badgeEntrega(p.estado_entrega)}</p>`;
     }
     if (p.reembolso && p.reembolso.estado === 'pendiente') {
-        extra += `<p class="small mb-2 text-warning">⏳ <strong>Reembolso solicitado:</strong> el local lo está revisando. Motivo: ${esc(p.reembolso.motivo)}</p>`;
+        extra += `<p class="small mb-2 text-warning"><strong>Reembolso solicitado:</strong> el local lo está revisando. Motivo: ${esc(p.reembolso.motivo)}</p>`;
     } else if (p.reembolso && p.reembolso.estado === 'rechazado') {
-        extra += `<p class="small mb-2 text-danger">❌ <strong>Reembolso rechazado:</strong> ${esc(p.reembolso.nota)}</p>`;
+        extra += `<p class="small mb-2 text-danger"><strong>Reembolso rechazado:</strong> ${esc(p.reembolso.nota)}</p>`;
     } else if (p.reembolso && p.reembolso.estado === 'aprobado' && p.reembolso.nota) {
         extra += `<p class="small mb-2"><strong>Nota del local:</strong> ${esc(p.reembolso.nota)}</p>`;
     }
@@ -1027,7 +1027,7 @@ async function cargarPanelStaff() {
                 <td class="small text-break">${esc(p.id)}</td>
                 <td class="small">${esc(p.cliente_correo)}</td>
                 <td>${badgeEstado(p.estado)}</td>
-                <td class="small">${textoTipoEntrega(p)}${p.tipo_entrega === 'domicilio' ? `<br>${esc(p.direccion)}<br>☎ ${esc(p.telefono)}` : ''}</td>
+                <td class="small">${textoTipoEntrega(p)}${p.tipo_entrega === 'domicilio' ? `<br>${esc(p.direccion)}<br>${esc(p.telefono)}` : ''}</td>
                 <td>${accionesEntregaStaff(p)}</td>
                 <td class="text-end">$${Number(p.total).toLocaleString('es-CL')}</td>
                 <td class="small">${formatoFecha(p.creado_en)}</td>
