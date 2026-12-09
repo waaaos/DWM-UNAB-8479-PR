@@ -1,9 +1,22 @@
 """Pruebas de integración sobre API Gateway (correlación/bloqueo) y GraphQL (:4000)."""
 import uuid
 import httpx
+import pytest
 
 GATEWAY_URL = "http://localhost:8000/api"
 GRAPHQL_URL = "http://localhost:4000/graphql"
+
+
+def _stack_arriba() -> bool:
+    try:
+        return httpx.get(f"{GATEWAY_URL}/inventory/productos", timeout=2.0).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+# Estas pruebas necesitan los servicios corriendo (docker compose up). Sin ellos quedan
+# "no ejecutadas" (skipped) y deben informarse así, no como aprobadas.
+pytestmark = pytest.mark.skipif(not _stack_arriba(), reason="Requiere el stack de Docker levantado")
 
 
 def _cliente_nuevo(client: httpx.Client) -> tuple[str, str]:

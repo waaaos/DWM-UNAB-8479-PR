@@ -291,3 +291,62 @@ def test_lista_publica_de_resenas_no_expone_correos():
     assert 1 <= datos["promedio"] <= 5
     assert any(r["autor"] == "Ana Pérez" and r["comentario"] == "Muy rico" for r in datos["resenas"])
     assert "@" not in str(datos)
+
+
+# ---------- Alcance del rol staff ----------
+
+def test_staff_lee_pedido_ajeno_pero_no_opera_sobre_el():
+    pedido = crear_pedido("cliente-m@test.cl")
+    pid = pedido["pedido_id"]
+    staff = usuario("staff@test.cl", "staff")
+
+    lectura = orders.get(f"/api/orders/pedidos/{pid}", headers=staff)
+    assert lectura.status_code == 200
+    assert lectura.json()["cliente_correo"] == "cliente-m@test.cl"
+
+    # No puede anular, pagar, reembolsar ni reseñar un pedido que no es suyo
+    assert orders.put(f"/api/orders/pedidos/{pid}/anular", headers=staff,
+                      json={"motivo": "intento de staff"}).status_code == 403
+    assert orders.put(f"/api/orders/pedidos/{pid}/pagar", headers={**staff, **SECRETO_PAGOS},
+                      json={"payment_id": "880001", "monto": pedido["total"]}).status_code == 403
+    pagar(pedido, "cliente-m@test.cl")
+    assert orders.put(f"/api/orders/pedidos/{pid}/reembolsar", headers=staff,
+                      json={"motivo": "intento de staff"}).status_code == 403
+    assert orders.post("/api/orders/resenas", headers=staff,
+                       json={"pedido_id": pid, "calificacion": 5}).status_code == 403
+
+    # El pedido quedó exactamente como lo dejó su dueño
+    final = orders.get(f"/api/orders/pedidos/{pid}", headers=usuario("cliente-m@test.cl")).json()
+    assert final["estado"] == "pagado"
+
+
+def test_cliente_no_lee_pedido_ajeno_ni_puede_fingir_ser_staff():
+    pedido = crear_pedido("cliente-n@test.cl")
+    ruta = f"/api/orders/pedidos/{pedido['pedido_id']}"
+    assert orders.get(ruta, headers=usuario("otro@test.cl", "cliente")).status_code == 403
+    # Sin el secreto interno (es decir, sin pasar por el Gateway) el encabezado de rol no sirve
+    falso = {"x-user-verified": "otro@test.cl", "x-user-rol": "staff"}
+    assert orders.get(ruta, headers=falso).status_code == 403
+
+
+# ---------- Reintento de pago (idempotencia) ----------
+
+def test_reintento_del_mismo_pago_no_duplica_efectos():
+    pedido = crear_pedido("cliente-o@test.cl")
+    pid = pedido["pedido_id"]
+    cuerpo = {"payment_id": "880100", "monto": pedido["total"]}
+    cabeceras = {**usuario("cliente-o@test.cl"), **SECRETO_PAGOS}
+
+    assert orders.put(f"/api/orders/pedidos/{pid}/pagar", headers=cabeceras, json=cuerpo).status_code == 200
+    assert orders.put(f"/api/orders/pedidos/{pid}/pagar", headers=cabeceras, json=cuerpo).status_code == 200
+
+    db = models_orders.SessionLocal()
+    try:
+        assert db.query(models_orders.PagoDB).filter(models_orders.PagoDB.pedido_id == pid).count() == 1
+    finally:
+        db.close()
+
+    # El mismo comprobante no sirve para pagar otro pedido
+    otro = crear_pedido("cliente-o@test.cl")
+    r = orders.put(f"/api/orders/pedidos/{otro['pedido_id']}/pagar", headers=cabeceras, json=cuerpo)
+    assert r.status_code == 400

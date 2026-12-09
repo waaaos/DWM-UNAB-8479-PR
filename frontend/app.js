@@ -1,6 +1,30 @@
 const API_GATEWAY = 'http://localhost:8000/api';
 const API_GRAPHQL = 'http://localhost:4000/graphql';
 
+// Si el Gateway responde 401 a una petición que llevaba token, la sesión venció o es inválida
+const fetchOriginal = window.fetch.bind(window);
+window.fetch = async (recurso, opciones = {}) => {
+    const respuesta = await fetchOriginal(recurso, opciones);
+    const llevabaToken = opciones.headers && opciones.headers['Authorization'];
+    if (respuesta.status === 401 && llevabaToken && String(recurso).startsWith(API_GATEWAY)) {
+        manejarSesionExpirada();
+    }
+    return respuesta;
+};
+
+function manejarSesionExpirada() {
+    if (!usuarioLogueado) return;
+    ['bb_usuario', 'bb_nombre_usuario', 'bb_token', 'bb_correo', 'bb_rol'].forEach(k => localStorage.removeItem(k));
+    usuarioLogueado = false;
+    document.querySelectorAll('.btn-staff-nav').forEach(btn => btn.classList.add('d-none'));
+    document.querySelectorAll('.btn-login-nav').forEach(btn => {
+        btn.innerText = 'Ingresar';
+        btn.setAttribute('data-bs-target', '#modalLogin');
+    });
+    // Pequeña espera para que este aviso sea el último en mostrarse
+    setTimeout(() => mostrarAlerta('Tu sesión expiró. Inicia sesión nuevamente para continuar.'), 400);
+}
+
 function generarRequestId() {
     return (window.crypto && crypto.randomUUID)
         ? crypto.randomUUID()
@@ -776,7 +800,7 @@ async function cargarPanelStaff() {
                     <button class="btn btn-outline-warning btn-sm py-0 px-2" type="button"
                         data-bs-toggle="collapse" data-bs-target="#staff-gql-row-${esc(p.id)}"
                         onclick="cargarResumenGraphQL('${esc(p.id)}', 'gql-resumen-staff-${esc(p.id)}')">
-                        Detalle GQL
+                        Detalle
                     </button>
                 </td>
             </tr>
@@ -938,7 +962,7 @@ async function cargarResumenGraphQL(pedidoId, contenedorId = `gql-resumen-${pedi
             : '';
 
         const clienteHtml = res.cliente
-            ? `<div class="small mb-1"><strong>Titular verificado:</strong> ${esc(res.cliente.nombre)} (${esc(res.cliente.correo)})</div>`
+            ? `<div class="small mb-1"><strong>Titular:</strong> ${res.cliente.nombre === 'No disponible' ? '' : esc(res.cliente.nombre) + ' '}(${esc(res.cliente.correo)})</div>`
             : '';
 
         const detalleStockHtml = (res.productos_detalle || []).map(item => `

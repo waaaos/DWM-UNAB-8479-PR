@@ -176,19 +176,6 @@
     </div>
 </div>
 
-<!-- Modal Reseñas -->
-<div class="modal fade" id="modalResenas" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
-        <div class="modal-content bg-dark text-white border-secondary">
-            <div class="modal-header border-bottom border-secondary">
-                <h5 class="modal-title text-warning fw-bold">Reseñas de clientes</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body" id="cuerpoResenas"></div>
-        </div>
-    </div>
-</div>
-
 <!-- Modal Panel de Staff -->
 <div class="modal fade" id="modalStaff" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-xl">

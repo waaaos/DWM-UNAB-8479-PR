@@ -72,9 +72,14 @@ const resolvers = {
 
       let cliente = null;
       if (perfil.status === 'fulfilled' && perfil.value) {
-        cliente = (!pedido.cliente_correo || perfil.value.correo === pedido.cliente_correo)
-          ? perfil.value
-          : { nombre: pedido.cliente_correo.split('@')[0], correo: pedido.cliente_correo };
+        if (!pedido.cliente_correo || perfil.value.correo === pedido.cliente_correo) {
+          cliente = perfil.value;
+        } else {
+          // Staff consultando un pedido ajeno: Clients solo devuelve el perfil de quien consulta.
+          // Se informa el correo del pedido y se avisa que el resto no se pudo verificar.
+          cliente = { nombre: 'No disponible', correo: pedido.cliente_correo };
+          avisos.push('Datos del titular limitados al correo del pedido');
+        }
       }
 
       return {
