@@ -261,7 +261,7 @@ async def reembolsar_pago(datos: SolicitudReembolso, x_payments_secret: str = He
     # Solo Orders conoce este secreto; el Gateway no expone esta ruta
     if x_payments_secret != PAYMENTS_SECRET:
         raise HTTPException(status_code=403, detail="Operación reservada al servicio de pedidos")
-    if not MP_ACCESS_TOKEN:
+    if not REEMBOLSO_SIMULADO and not MP_ACCESS_TOKEN:
         raise HTTPException(status_code=500, detail="Token de Mercado Pago no configurado en el servidor")
     if not datos.payment_id.strip().isdigit():
         raise HTTPException(status_code=400, detail="Identificador de pago inválido")
