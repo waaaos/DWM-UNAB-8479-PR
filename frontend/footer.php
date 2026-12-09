@@ -168,7 +168,7 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body text-center py-5" id="cuerpoMisPedidos">
-                <img src="sin_pedidos.png" alt="Sin pedidos registrados" class="img-fluid mb-3" style="max-width: 150px;">
+                <img src="pedidovacio.png" alt="Sin pedidos registrados" class="img-fluid mb-3" style="max-width: 150px;">
                 <p class="text-white fs-5 mb-0 fw-bold">Aún no tienes pedidos registrados...</p>
                 <small class="text-light">Tus compras confirmadas aparecerán aquí.</small>
             </div>

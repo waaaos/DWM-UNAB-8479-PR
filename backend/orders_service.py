@@ -161,13 +161,13 @@ def detalle_pedidos(db: Session, pedidos) -> list:
     } for p in pedidos]
 
 
-def pedido_propio(db: Session, pedido_id: str, correo: str):
+def pedido_propio(db: Session, pedido_id: str, correo: str, permitir_staff: bool = False):
     if not correo:
         raise HTTPException(status_code=401, detail="Usuario no identificado")
     pedido = db.query(models.PedidoDB).filter(models.PedidoDB.id == pedido_id).first()
     if not pedido:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
-    if pedido.cliente_correo != correo:
+    if pedido.cliente_correo != correo and not permitir_staff:
         raise HTTPException(status_code=403, detail="No tienes permiso sobre este pedido")
     return pedido
 
@@ -207,13 +207,20 @@ def confirmar_compra(
 
 
 @app.get("/api/orders/pedidos/{pedido_id}", dependencies=[Depends(validar_origen_gateway)])
-def obtener_pedido(pedido_id: str, request: Request, db: Session = Depends(get_db), x_user_verified: str = Header(None)):
+def obtener_pedido(
+    pedido_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    x_user_verified: str = Header(None),
+    x_user_rol: str = Header(None),
+):
     req_id = getattr(request.state, "request_id", "")
     expirar_vencidos(db, request_id=req_id)
-    pedido = pedido_propio(db, pedido_id, x_user_verified)
+    pedido = pedido_propio(db, pedido_id, x_user_verified, permitir_staff=(x_user_rol == "staff"))
     items = db.query(models.PedidoItemDB).filter(models.PedidoItemDB.pedido_id == pedido_id).all()
     return {
         "id": pedido.id,
+        "cliente_correo": pedido.cliente_correo,
         "total": pedido.total,
         "estado": pedido.estado,
         "expira_en": iso(vencimiento(pedido)) if pedido.estado == "pendiente_pago" else None,

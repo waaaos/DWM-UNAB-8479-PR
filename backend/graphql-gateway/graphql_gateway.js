@@ -70,11 +70,18 @@ const resolvers = {
         (catalogo.status === 'fulfilled' ? catalogo.value?.productos || [] : []).map((p) => [p.nombre, p])
       );
 
+      let cliente = null;
+      if (perfil.status === 'fulfilled' && perfil.value) {
+        cliente = (!pedido.cliente_correo || perfil.value.correo === pedido.cliente_correo)
+          ? perfil.value
+          : { nombre: pedido.cliente_correo.split('@')[0], correo: pedido.cliente_correo };
+      }
+
       return {
         pedido_id: pedido.id,
         total: pedido.total,
         estado: pedido.estado,
-        cliente: perfil.status === 'fulfilled' ? perfil.value : null,
+        cliente,
         productos_detalle: pedido.items.map((item) => ({
           ...item,
           precio_actual: productos.get(item.nombre)?.precio ?? null,
@@ -114,7 +121,7 @@ async function startServer() {
     app,
     path: '/graphql',
     cors: {
-      origin: ['http://localhost', 'http://127.0.0.1', 'http://localhost:80', 'http://127.0.0.1:80'],
+      origin: [/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID'],
     },
   });

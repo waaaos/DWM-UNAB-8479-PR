@@ -608,8 +608,7 @@ function tarjetaPedido(p) {
                 <div class="d-flex flex-column align-items-end">
                     ${badgeEstado(p.estado)}
                     <button class="btn btn-link btn-sm text-white p-0 mt-1" type="button"
-                         data-bs-toggle="collapse" data-bs-target="#detalle-${esc(p.id)}" aria-expanded="false"
-                         onclick="cargarResumenGraphQL('${esc(p.id)}')">
+                         data-bs-toggle="collapse" data-bs-target="#detalle-${esc(p.id)}" aria-expanded="false">
                      Ver detalle ▾
                  </button>
              </div>
@@ -618,7 +617,6 @@ function tarjetaPedido(p) {
              <div class="border-top border-light pt-2">
                  <p class="small mb-1"><strong>ID completo:</strong> ${esc(p.id)}</p>
                  <ul class="list-unstyled small mb-2">${listaItems(p.items)}</ul>
-                 <div id="gql-resumen-${esc(p.id)}" class="mt-2"></div>
                  ${extra}
                  ${acciones}
                  ${resena}
@@ -774,6 +772,18 @@ async function cargarPanelStaff() {
                 <td class="text-end">$${Number(p.total).toLocaleString('es-CL')}</td>
                 <td class="small">${formatoFecha(p.creado_en)}</td>
                 <td class="small">${(p.items || []).map(i => `${esc(i.cantidad)}× ${esc(i.nombre)}`).join('<br>')}</td>
+                <td class="text-end">
+                    <button class="btn btn-outline-warning btn-sm py-0 px-2" type="button"
+                        data-bs-toggle="collapse" data-bs-target="#staff-gql-row-${esc(p.id)}"
+                        onclick="cargarResumenGraphQL('${esc(p.id)}', 'gql-resumen-staff-${esc(p.id)}')">
+                        Detalle GQL
+                    </button>
+                </td>
+            </tr>
+            <tr class="collapse" id="staff-gql-row-${esc(p.id)}">
+                <td colspan="7" class="p-2 border-0">
+                    <div id="gql-resumen-staff-${esc(p.id)}"></div>
+                </td>
             </tr>`).join('');
         const filasStock = (stock.productos || []).map(pr => `
             <tr><td>${esc(pr.nombre)}</td><td class="text-end ${pr.stock <= 3 ? 'text-danger fw-bold' : ''}">${esc(pr.stock)}</td></tr>`).join('');
@@ -781,8 +791,8 @@ async function cargarPanelStaff() {
             <h6 class="text-warning">Pedidos (${pedidos.total})</h6>
             <div class="table-responsive mb-4" style="max-height: 320px; overflow-y: auto;">
                 <table class="table table-dark table-sm align-middle mb-0">
-                    <thead><tr><th>ID</th><th>Cliente</th><th>Estado</th><th class="text-end">Total</th><th>Fecha</th><th>Detalle</th></tr></thead>
-                    <tbody>${filas || '<tr><td colspan="6" class="text-center">Sin pedidos</td></tr>'}</tbody>
+                    <thead><tr><th>ID</th><th>Cliente</th><th>Estado</th><th class="text-end">Total</th><th>Fecha</th><th>Detalle</th><th class="text-end">Auditoría</th></tr></thead>
+                    <tbody>${filas || '<tr><td colspan="7" class="text-center">Sin pedidos</td></tr>'}</tbody>
                 </table>
             </div>
             <h6 class="text-warning">Stock del inventario</h6>
@@ -870,10 +880,25 @@ function mostrarAlerta(mensaje) {
     alert(mensaje);
 }
 
-async function cargarResumenGraphQL(pedidoId) {
-    const contenedor = document.getElementById(`gql-resumen-${pedidoId}`);
+function esUsuarioStaff(token) {
+    if (localStorage.getItem('bb_rol') === 'staff') return true;
+    try {
+        const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        return payload.rol === 'staff';
+    } catch {
+        return false;
+    }
+}
+
+async function cargarResumenGraphQL(pedidoId, contenedorId = `gql-resumen-${pedidoId}`) {
+    const contenedor = document.getElementById(contenedorId);
     const token = localStorage.getItem('bb_token');
     if (!contenedor || !token) return;
+
+    if (!esUsuarioStaff(token)) {
+        contenedor.innerHTML = '';
+        return;
+    }
 
     const reqId = generarRequestId();
     contenedor.innerHTML = `<div class="small text-warning">Consultando resumen agregado (GraphQL)...</div>`;
