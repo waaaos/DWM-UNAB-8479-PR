@@ -1,4 +1,5 @@
-from fastapi import FastAPI, Depends, Header, HTTPException
+import uuid
+from fastapi import FastAPI, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 from config import requerida
 import models_inventory as models
@@ -8,6 +9,16 @@ Base.metadata.create_all(bind=engine)
 app = FastAPI(title="Inventory Service - Big Bite")
 
 INVENTORY_SECRET = requerida("INVENTORY_SECRET")
+
+
+@app.middleware("http")
+async def middleware_correlacion(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request.state.request_id = req_id
+    print(f"[INVENTORY][req_id={req_id}] {request.method} {request.url.path}")
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = req_id
+    return response
 
 
 def solo_orders(x_inventory_secret: str = Header(None)):
@@ -33,7 +44,8 @@ def consultar_catalogo(db: Session = Depends(get_db)):
 
 
 @app.post("/api/inventory/reservas", dependencies=[Depends(solo_orders)])
-def reservar(solicitud: models.SolicitudReserva, db: Session = Depends(get_db)):
+def reservar(solicitud: models.SolicitudReserva, request: Request, db: Session = Depends(get_db)):
+    req_id = getattr(request.state, "request_id", "")
     previas = db.query(models.ReservaDB).filter(models.ReservaDB.pedido_id == solicitud.pedido_id).all()
     if previas:  # idempotencia: repetir la solicitud no descuenta dos veces
         return detalle(previas)
@@ -63,12 +75,13 @@ def reservar(solicitud: models.SolicitudReserva, db: Session = Depends(get_db)):
 
     respuesta = detalle(nuevas)
     db.commit()
-    print(f"[INVENTORY] Stock reservado para pedido {solicitud.pedido_id}")
+    print(f"[INVENTORY][req_id={req_id}] Stock reservado para pedido {solicitud.pedido_id}")
     return respuesta
 
 
 @app.post("/api/inventory/reservas/{pedido_id}/liberar", dependencies=[Depends(solo_orders)])
-def liberar(pedido_id: str, db: Session = Depends(get_db)):
+def liberar(pedido_id: str, request: Request, db: Session = Depends(get_db)):
+    req_id = getattr(request.state, "request_id", "")
     ids = [r.id for r in db.query(models.ReservaDB).filter(models.ReservaDB.pedido_id == pedido_id)]
     liberadas = 0
     for reserva_id in ids:
@@ -83,4 +96,5 @@ def liberar(pedido_id: str, db: Session = Depends(get_db)):
                 synchronize_session=False)
             liberadas += 1
     db.commit()
+    print(f"[INVENTORY][req_id={req_id}] Reservas liberadas para pedido {pedido_id}: {liberadas}")
     return {"liberadas": liberadas}

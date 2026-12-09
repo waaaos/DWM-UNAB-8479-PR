@@ -26,7 +26,7 @@
 <div class="modal fade" id="modalMisReservas" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content bg-dark text-white border-secondary">
-            <div class="modal-header border-bottom border-secondary"><h5 class="modal-title text-warning fw-bold">📅 Mis Reservas</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+            <div class="modal-header border-bottom border-secondary"><h5 class="modal-title text-warning fw-bold">Mis Reservas</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
             <div class="modal-body text-center py-5" id="cuerpoMisReservas">
                 <span class="fs-1 d-block mb-3 text-secondary">📅</span>
                 <p class="text-muted fs-5 mb-0">Aún no tienes reservas activas...</p>
@@ -99,7 +99,7 @@
 <!-- Panel Carrito -->
 <div class="offcanvas offcanvas-end bg-dark text-white" tabindex="-1" id="carritoPanel" style="width: 400px;">
     <div class="offcanvas-header border-bottom border-secondary">
-        <h5 class="offcanvas-title fw-bold">🛒 Tu Pedido</h5>
+        <h5 class="offcanvas-title fw-bold">Tu Pedido</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas"></button>
     </div>
     <div class="offcanvas-body d-flex flex-column">
@@ -116,7 +116,7 @@
                     <button class="btn btn-outline-danger w-50 fw-bold py-2" onclick="vaciarCarrito()">Vaciar Todo</button>
                     <button class="btn btn-success w-50 fw-bold py-2" onclick="confirmarCompra()">Pagar Pedido</button>
                 </div>
-                <button class="btn btn-outline-secondary w-100 fw-bold py-2" onclick="anularCompra()">Anular Compra 🚫</button>
+                <button class="btn btn-outline-secondary w-100 fw-bold py-2" onclick="anularCompra()">Anular Compra</button>
             </div>
         </div>
     </div>
@@ -164,14 +164,47 @@
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content bg-dark text-white border-secondary">
             <div class="modal-header border-bottom border-secondary">
-                <h5 class="modal-title text-warning fw-bold">🍔 Mis Pedidos</h5>
+                <h5 class="modal-title text-warning fw-bold">Mis Pedidos</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body text-center py-5" id="cuerpoMisPedidos">
-                <span class="fs-1 d-block mb-3 text-secondary">🍔</span>
+                <img src="sin_pedidos.png" alt="Sin pedidos registrados" class="img-fluid mb-3" style="max-width: 150px;">
                 <p class="text-white fs-5 mb-0 fw-bold">Aún no tienes pedidos registrados...</p>
                 <small class="text-light">Tus compras confirmadas aparecerán aquí.</small>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal Reseñas -->
+<div class="modal fade" id="modalResenas" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content bg-dark text-white border-secondary">
+            <div class="modal-header border-bottom border-secondary">
+                <h5 class="modal-title text-warning fw-bold">Reseñas de clientes</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="cuerpoResenas"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal Panel de Staff -->
+<div class="modal fade" id="modalStaff" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl">
+        <div class="modal-content bg-dark text-white border-secondary">
+            <div class="modal-header border-bottom border-secondary">
+                <h5 class="modal-title text-warning fw-bold">Panel de staff</h5>
+                <select id="filtroEstadoStaff" class="form-select form-select-sm bg-dark text-white border-secondary w-auto ms-auto me-3" onchange="cargarPanelStaff()">
+                    <option value="">Todos los estados</option>
+                    <option value="pendiente_pago">Pendiente de pago</option>
+                    <option value="pagado">Pagado</option>
+                    <option value="anulado">Anulado</option>
+                    <option value="reembolsado">Reembolsado</option>
+                </select>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="cuerpoStaff"></div>
         </div>
     </div>
 </div>

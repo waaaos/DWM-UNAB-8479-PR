@@ -24,12 +24,14 @@ inventory = TestClient(inventory_app)
 SECRETO = {"x-inventory-secret": "inventario"}
 
 
-def inventory_en_memoria(ruta, cuerpo=None):
-    r = inventory.post(f"/api/inventory{ruta}", json=cuerpo, headers=SECRETO)
+def inventory_en_memoria(ruta, cuerpo=None, request_id=""):
+    headers = dict(SECRETO)
+    if request_id:
+        headers["X-Request-ID"] = request_id
+    r = inventory.post(f"/api/inventory{ruta}", json=cuerpo, headers=headers)
     if r.status_code != 200:
         raise HTTPException(status_code=r.status_code, detail=r.json()["detail"])
     return r.json()
-
 
 # Las pruebas no necesitan puertos abiertos: Orders habla con Inventory en memoria
 orders_service.llamar_inventory = inventory_en_memoria
@@ -107,7 +109,7 @@ def test_cada_servicio_tiene_su_propia_base():
     tablas = lambda m: set(inspect(m.engine).get_table_names())
     assert tablas(models_clients) == {"clientes"}
     assert tablas(models_inventory) == {"productos", "stock", "reservas"}
-    assert tablas(models_orders) == {"pedidos", "pedido_items", "pagos", "anulaciones"}
+    assert tablas(models_orders) == {"pedidos", "pedido_items", "pagos", "anulaciones", "resenas"}
 
 
 def test_perfil_no_expone_el_hash():
@@ -117,5 +119,5 @@ def test_perfil_no_expone_el_hash():
     clients.post("/api/clients/register", headers=interno,
                  json={"nombre": "Ana", "correo": "ana@test.cl", "password": "clave-segura"})
     r = clients.get("/api/clients/me", headers={**interno, "x-user-verified": "ana@test.cl"})
-    assert r.json() == {"nombre": "Ana", "correo": "ana@test.cl"}
+    assert r.json() == {"nombre": "Ana", "correo": "ana@test.cl", "rol": "cliente"}
     assert clients.get("/api/clients/me").status_code == 403

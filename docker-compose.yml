@@ -13,6 +13,8 @@ services:
       CLIENTS_DATABASE_URL: sqlite:////data/clients.db
       SECRET_KEY: ${SECRET_KEY:?falta SECRET_KEY}
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?falta INTERNAL_API_SECRET}
+      STAFF_EMAIL: ${STAFF_EMAIL:-}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:-}
     volumes: [clients-data:/data]
 
   inventory:
@@ -29,6 +31,8 @@ services:
     environment:
       ORDERS_DATABASE_URL: sqlite:////data/orders.db
       INVENTORY_URL: http://inventory:8002/api/inventory
+      PAYMENTS_URL: http://payments:8004/api/payments
+      RESERVA_MINUTOS: ${RESERVA_MINUTOS:-5}
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?falta INTERNAL_API_SECRET}
       INVENTORY_SECRET: ${INVENTORY_SECRET:?falta INVENTORY_SECRET}
       PAYMENTS_SECRET: ${PAYMENTS_SECRET:?falta PAYMENTS_SECRET}
@@ -64,6 +68,7 @@ services:
       GATEWAY_URL: http://gateway:8000/api
     ports: ["4000:4000"]
     depends_on: [gateway]
+
 
 volumes:
   clients-data:

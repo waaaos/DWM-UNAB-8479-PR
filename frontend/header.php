@@ -47,6 +47,7 @@
                     <button class="btn btn-nav-custom fw-bold btn-login-nav" type="button" data-bs-toggle="modal" data-bs-target="#modalLogin">Ingresar</button>
                     <button class="btn btn-nav-custom fw-bold" type="button" data-bs-toggle="modal" data-bs-target="#modalMisReservas">Mis reservas</button>
                     <button class="btn btn-nav-custom fw-bold" type="button" data-bs-toggle="modal" data-bs-target="#modalMisPedidos" onclick="cargarMisPedidos()">Mis pedidos</button>
+                    <button class="btn btn-nav-custom fw-bold text-warning btn-staff-nav d-none" type="button" data-bs-toggle="modal" data-bs-target="#modalStaff" onclick="cargarPanelStaff()">Panel staff</button>
                     <button class="btn btn-carrito-custom fw-bold position-relative" type="button" data-bs-toggle="offcanvas" data-bs-target="#carritoPanel">
                         Tu carrito <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger text-white" id="contador-carrito">0</span>
                     </button>

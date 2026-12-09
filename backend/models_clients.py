@@ -10,6 +10,7 @@ class ClienteDB(Base):
     correo = Column(String, primary_key=True, index=True)
     nombre = Column(String)
     password_hash = Column(String) # Solo se guarda el hash adaptativo
+    rol = Column(String, default="cliente")  # cliente | staff
 
 
 class ClienteRegistro(BaseModel):

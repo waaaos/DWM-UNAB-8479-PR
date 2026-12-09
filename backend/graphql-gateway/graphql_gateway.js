@@ -3,6 +3,7 @@ const { ApolloServer, gql } = require('apollo-server-express');
 const { GraphQLError } = require('graphql');
 const express = require('express');
 const axios = require('axios');
+const crypto = require('crypto');
 
 const API_GATEWAY = process.env.GATEWAY_URL || 'http://localhost:8000/api';
 const MAX_CONSULTAS = 3;
@@ -33,9 +34,12 @@ const typeDefs = gql`
   }
 `;
 
-const consultar = async (ruta, authorization) => {
+const consultar = async (ruta, authorization, requestId) => {
+  const headers = { 'X-Request-ID': requestId };
+  if (authorization) headers.Authorization = authorization;
+
   const { data } = await axios.get(`${API_GATEWAY}${ruta}`, {
-    headers: authorization ? { Authorization: authorization } : {},
+    headers,
     timeout: 5000,
   });
   return data;
@@ -43,32 +47,34 @@ const consultar = async (ruta, authorization) => {
 
 const resolvers = {
   Query: {
-    resumen_pedido: async (_, { pedido_id }, { authorization }) => {
-      // Orders es obligatorio: además valida que el pedido sea del usuario
+    resumen_pedido: async (_, { pedido_id }, { authorization, requestId }) => {
+      console.log(`[GRAPHQL][req_id=${requestId}] Consultando resumen_pedido=${pedido_id}`);
+
       let pedido;
       try {
-        pedido = await consultar(`/orders/pedidos/${encodeURIComponent(pedido_id)}`, authorization);
+        pedido = await consultar(`/orders/pedidos/${encodeURIComponent(pedido_id)}`, authorization, requestId);
       } catch (error) {
         throw new Error(error.response?.data?.detail || 'Orders no disponible');
       }
 
-      // Clients e Inventory complementan: si fallan, se responde parcialmente
       const [perfil, catalogo] = await Promise.allSettled([
-        consultar('/clients/me', authorization),
-        consultar('/inventory/productos'),
+        consultar('/clients/me', authorization, requestId),
+        consultar('/inventory/productos', '', requestId),
       ]);
+
       const avisos = [];
       if (perfil.status === 'rejected') avisos.push('Clients no disponible');
       if (catalogo.status === 'rejected') avisos.push('Inventory no disponible');
+
       const productos = new Map(
-        (catalogo.value?.productos || []).map((p) => [p.nombre, p])
+        (catalogo.status === 'fulfilled' ? catalogo.value?.productos || [] : []).map((p) => [p.nombre, p])
       );
 
       return {
         pedido_id: pedido.id,
         total: pedido.total,
         estado: pedido.estado,
-        cliente: perfil.value || null,
+        cliente: perfil.status === 'fulfilled' ? perfil.value : null,
         productos_detalle: pedido.items.map((item) => ({
           ...item,
           precio_actual: productos.get(item.nombre)?.precio ?? null,
@@ -80,7 +86,6 @@ const resolvers = {
   },
 };
 
-// Límite: evita pedir muchos pedidos en una sola petición usando alias
 const limitarConsultas = (context) => {
   let total = 0;
   return {
@@ -98,11 +103,21 @@ async function startServer() {
     typeDefs,
     resolvers,
     validationRules: [limitarConsultas],
-    context: ({ req }) => ({ authorization: req.headers.authorization || '' }),
+    context: ({ req }) => ({
+      authorization: req.headers.authorization || '',
+      requestId: req.headers['x-request-id'] || crypto.randomUUID(),
+    }),
   });
 
   await server.start();
-  server.applyMiddleware({ app, path: '/graphql' });
+  server.applyMiddleware({
+    app,
+    path: '/graphql',
+    cors: {
+      origin: ['http://localhost', 'http://127.0.0.1', 'http://localhost:80', 'http://127.0.0.1:80'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID'],
+    },
+  });
 
   app.listen({ port: 4000 }, () =>
     console.log(`graphql gateway en http://localhost:4000${server.graphqlPath}`)

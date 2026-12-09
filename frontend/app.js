@@ -1,4 +1,12 @@
 const API_GATEWAY = 'http://localhost:8000/api';
+const API_GRAPHQL = 'http://localhost:4000/graphql';
+
+function generarRequestId() {
+    return (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : 'req-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+}
+
 let usuarioLogueado = localStorage.getItem('bb_usuario') === 'true';
 let carrito = JSON.parse(localStorage.getItem('bb_carrito')) || [];
 let misReservas = JSON.parse(localStorage.getItem('bb_reservas')) || [];
@@ -12,6 +20,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Verificar si venimos de retorno desde Mercado Pago
     verificarRetornoMercadoPago();
+
+    if (document.getElementById('cuerpoResenas')) cargarResenas();
 
     // Resaltar página actual
     const enlaces = document.querySelectorAll('.nav-link');
@@ -60,6 +70,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     localStorage.setItem('bb_nombre_usuario', nombreUsuario);
                     localStorage.setItem('bb_correo', correo);
                     localStorage.setItem('bb_token', data.token);
+                    localStorage.setItem('bb_rol', data.rol || 'cliente');
                     ejecutarLogin();
                 } else {
                     mostrarAlerta("Error: " + (data.detail || "Credenciales inválidas"));
@@ -152,6 +163,8 @@ function actualizarUIUsuario() {
         btn.innerText = `Hola, ${primerNombre}`;
         btn.setAttribute('data-bs-target', '#modalLogout');
     });
+    const esStaff = localStorage.getItem('bb_rol') === 'staff';
+    document.querySelectorAll('.btn-staff-nav').forEach(btn => btn.classList.toggle('d-none', !esStaff));
 }
 
 function cerrarSesion() {
@@ -159,7 +172,9 @@ function cerrarSesion() {
     localStorage.removeItem('bb_nombre_usuario');
     localStorage.removeItem('bb_token');
     localStorage.removeItem('bb_correo');
+    localStorage.removeItem('bb_rol');
     usuarioLogueado = false;
+    document.querySelectorAll('.btn-staff-nav').forEach(btn => btn.classList.add('d-none'));
 
     const modalLogoutEl = document.getElementById('modalLogout');
     if (modalLogoutEl) bootstrap.Modal.getInstance(modalLogoutEl).hide();
@@ -274,6 +289,7 @@ async function confirmarCompra() {
         }
 
         localStorage.setItem('bb_ultima_venta_id', data.pedido_id);
+        if (data.minutos_para_pagar) localStorage.setItem('bb_plazo', data.minutos_para_pagar);
 
         // Paso 2: Generar preferencia en Payments Service y redirigir a Mercado Pago
         await iniciarPagoMercadoPago(data.pedido_id, itemsPedido, totalPedido, ventanaPago);
@@ -324,7 +340,8 @@ async function iniciarPagoMercadoPago(pedidoId, items, total, ventana = null) {
             const enlace = dataPago.sandbox_init_point || dataPago.init_point;
             if (ventana) {
                 ventana.location.href = enlace;
-                mostrarAlerta('Completa el pago en la pestaña de Mercado Pago. Luego abre "Mis pedidos" para ver el estado.');
+                const plazo = localStorage.getItem('bb_plazo') || 5;
+                mostrarAlerta(`Completa el pago en la pestaña de Mercado Pago. Tienes ${plazo} minutos: si no pagas, el pedido se anula y el stock se devuelve. Luego abre "Mis pedidos" para ver el estado.`);
             } else {
                 window.location.href = enlace; // respaldo si se bloqueó la pestaña
             }
@@ -486,40 +503,297 @@ async function cargarMisPedidos(sincronizar = true) {
         if (pedidos.length === 0) {
             cuerpo.className = 'modal-body text-center py-5';
             cuerpo.innerHTML = `
-                <span class="fs-1 d-block mb-3">🍔</span>
+                <img src="pedidovacio.png" alt="Sin pedidos registrados" class="img-fluid mb-3" style="max-width: 150px;">
                 <p class="text-white fs-5 mb-0 fw-bold">Aún no tienes pedidos registrados...</p>
                 <small class="text-light">Tus compras confirmadas aparecerán aquí.</small>`;
             return;
         }
 
         cuerpo.className = 'modal-body text-start';
-        cuerpo.innerHTML = pedidos.map(p => {
-            const esPendiente = p.estado === 'pendiente_pago';
-            const badgeClass = esPendiente
-                ? 'bg-warning text-dark'
-                : (p.estado === 'anulado' ? 'bg-danger text-white' : 'bg-success text-white');
-
-            return `
-            <div class="card bg-secondary text-white mb-2 border-0">
-                <div class="card-body py-2 d-flex justify-content-between align-items-center">
-                    <div>
-                        <h6 class="card-title text-warning mb-1">Orden #${p.id.slice(0, 8)}...</h6>
-                        <p class="card-text small mb-0"><strong>ID completo:</strong> ${p.id}</p>
-                        <p class="card-text small mb-0"><strong>Total:</strong> $${Number(p.total).toLocaleString('es-CL')}</p>
-                    </div>
-                    <div class="d-flex flex-column align-items-end gap-1">
-                        <span class="badge ${badgeClass} text-uppercase px-3 py-2">${p.estado.replace('_', ' ')}</span>
-                        ${esPendiente ? `
-                            <div class="d-flex gap-1 mt-1">
-                                <button class="btn btn-success btn-sm fw-bold" onclick="iniciarPagoMercadoPago('${p.id}', [], ${p.total})">Pagar</button>
-                                <button class="btn btn-outline-danger btn-sm fw-bold" onclick="anularPedidoPorId('${p.id}')">Anular</button>
-                            </div>` : ''}
-                    </div>
-                </div>
-            </div>`;
-        }).join('');
+        cuerpo.innerHTML = pedidos.map(tarjetaPedido).join('');
+        iniciarCuentasRegresivas();
     } catch (error) {
         cuerpo.innerHTML = `<p class="text-danger mb-0">Error de conexión con el API Gateway.</p>`;
+    }
+}
+
+
+// ---------- Utilidades ----------
+function esc(valor) {
+    return String(valor ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
+
+function formatoFecha(iso) {
+    return iso ? new Date(iso).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+}
+
+function estrellas(n) {
+    return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
+
+const ETIQUETAS_ESTADO = {
+    pendiente_pago: ['bg-warning text-dark', 'pendiente de pago'],
+    pagado: ['bg-success text-white', 'pagado'],
+    anulado: ['bg-danger text-white', 'anulado'],
+    reembolsado: ['bg-info text-dark', 'reembolsado']
+};
+
+function badgeEstado(estado) {
+    const [clase, texto] = ETIQUETAS_ESTADO[estado] || ['bg-secondary text-white', estado];
+    return `<span class="badge ${clase} text-uppercase px-3 py-2">${esc(texto)}</span>`;
+}
+
+function listaItems(items) {
+    if (!items || !items.length) return '<li class="text-light">Pedido sin detalle</li>';
+    return items.map(i => `
+        <li class="d-flex justify-content-between">
+            <span>${esc(i.cantidad)} × ${esc(i.nombre)}</span>
+            <span>$${Number(i.precio * i.cantidad).toLocaleString('es-CL')}</span>
+        </li>`).join('');
+}
+
+// ---------- Mis pedidos: tarjeta con desplegable ----------
+function tarjetaPedido(p) {
+    const esPendiente = p.estado === 'pendiente_pago';
+    const esPagado = p.estado === 'pagado';
+    const unidades = (p.items || []).reduce((suma, i) => suma + i.cantidad, 0);
+
+    let acciones = '';
+    if (esPendiente) {
+        acciones = `
+            <div class="d-flex gap-1 mt-2">
+                <button class="btn btn-success btn-sm fw-bold" onclick="iniciarPagoMercadoPago('${esc(p.id)}', [], ${Number(p.total)})">Pagar</button>
+                <button class="btn btn-outline-danger btn-sm fw-bold" onclick="anularPedidoPorId('${esc(p.id)}')">Anular</button>
+            </div>`;
+    } else if (esPagado) {
+        acciones = `
+            <button class="btn btn-outline-warning btn-sm fw-bold mt-2" onclick="reembolsarPedido('${esc(p.id)}')">Solicitar reembolso</button>`;
+    }
+
+    let extra = '';
+    if (esPendiente && p.expira_en) {
+        extra = `<p class="small mb-2 text-warning">⏱ Tiempo para pagar: <strong class="cuenta-regresiva" data-expira="${esc(p.expira_en)}">--:--</strong></p>`;
+    }
+    if (p.motivo && (p.estado === 'anulado' || p.estado === 'reembolsado')) {
+        extra += `<p class="small mb-2"><strong>Motivo:</strong> ${esc(p.motivo)}</p>`;
+    }
+
+    let resena = '';
+    if (esPagado && p.resena) {
+        resena = `<div class="mt-2 small"><strong>Tu reseña:</strong> <span class="text-warning">${estrellas(p.resena.calificacion)}</span> ${esc(p.resena.comentario)}</div>`;
+    } else if (esPagado) {
+        resena = `
+            <div class="mt-3 border-top border-secondary pt-2">
+                <label class="form-label small mb-1" for="res-cal-${esc(p.id)}">Deja tu reseña</label>
+                <div class="d-flex gap-2 mb-2">
+                    <select id="res-cal-${esc(p.id)}" class="form-select form-select-sm bg-dark text-white border-secondary w-auto">
+                        <option value="5">★★★★★ (5)</option><option value="4">★★★★ (4)</option>
+                        <option value="3">★★★ (3)</option><option value="2">★★ (2)</option><option value="1">★ (1)</option>
+                    </select>
+                    <input id="res-com-${esc(p.id)}" maxlength="300" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="Cuéntanos cómo estuvo (opcional)">
+                    <button class="btn btn-warning btn-sm fw-bold text-dark" onclick="enviarResena('${esc(p.id)}')">Publicar</button>
+                </div>
+            </div>`;
+    }
+
+    return `
+    <div class="card bg-secondary text-white mb-2 border-0">
+        <div class="card-body py-2">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <h6 class="card-title text-warning mb-1">Orden #${esc(p.id.slice(0, 8))}...</h6>
+                    <p class="card-text small mb-0"><strong>Total:</strong> $${Number(p.total).toLocaleString('es-CL')} · ${unidades} producto(s)</p>
+                    <p class="card-text small mb-0">${formatoFecha(p.creado_en)}</p>
+                </div>
+                <div class="d-flex flex-column align-items-end">
+                    ${badgeEstado(p.estado)}
+                    <button class="btn btn-link btn-sm text-white p-0 mt-1" type="button"
+                         data-bs-toggle="collapse" data-bs-target="#detalle-${esc(p.id)}" aria-expanded="false"
+                         onclick="cargarResumenGraphQL('${esc(p.id)}')">
+                     Ver detalle ▾
+                 </button>
+             </div>
+         </div>
+         <div class="collapse mt-2" id="detalle-${esc(p.id)}">
+             <div class="border-top border-light pt-2">
+                 <p class="small mb-1"><strong>ID completo:</strong> ${esc(p.id)}</p>
+                 <ul class="list-unstyled small mb-2">${listaItems(p.items)}</ul>
+                 <div id="gql-resumen-${esc(p.id)}" class="mt-2"></div>
+                 ${extra}
+                 ${acciones}
+                 ${resena}
+             </div>
+         </div>
+    </div>`;
+}
+
+let temporizadorPedidos = null;
+function iniciarCuentasRegresivas() {
+    clearInterval(temporizadorPedidos);
+    const actualizar = () => {
+        const cuentas = document.querySelectorAll('.cuenta-regresiva');
+        let vencido = false;
+        cuentas.forEach(el => {
+            const falta = Math.floor((new Date(el.dataset.expira) - Date.now()) / 1000);
+            if (falta <= 0) { vencido = true; return; }
+            el.innerText = `${String(Math.floor(falta / 60)).padStart(2, '0')}:${String(falta % 60).padStart(2, '0')}`;
+        });
+        if (vencido) {
+            clearInterval(temporizadorPedidos);
+            setTimeout(() => cargarMisPedidos(false), 1500); // el servidor anula y devuelve el stock
+        }
+    };
+    actualizar();
+    if (document.querySelector('.cuenta-regresiva')) temporizadorPedidos = setInterval(actualizar, 1000);
+}
+
+function mensajeError(data, porDefecto) {
+    if (Array.isArray(data.detail)) return data.detail.map(d => d.msg).join(', ');
+    return data.detail || porDefecto;
+}
+
+async function reembolsarPedido(pedidoId) {
+    const token = localStorage.getItem('bb_token');
+    if (!usuarioLogueado || !token) return mostrarAlerta("Debes iniciar sesión para solicitar un reembolso.");
+    const motivo = prompt("Solicitud de reembolso. Indique el motivo:");
+    if (!motivo || motivo.trim().length < 3) {
+        return mostrarAlerta("Operación cancelada. El motivo debe tener al menos 3 caracteres.");
+    }
+    try {
+        const response = await fetch(`${API_GATEWAY}/orders/pedidos/${pedidoId}/reembolsar`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ motivo: motivo.trim() })
+        });
+        const data = await response.json();
+        if (response.ok) {
+            mostrarAlerta("Reembolso realizado. El dinero vuelve a tu medio de pago." + (data.aviso ? `\n${data.aviso}` : ''));
+            cargarMisPedidos(false);
+        } else {
+            mostrarAlerta("Error al reembolsar: " + mensajeError(data, "No se pudo reembolsar"));
+        }
+    } catch (error) {
+        mostrarAlerta("Error de conexión con el API Gateway.");
+    }
+}
+
+async function enviarResena(pedidoId) {
+    const token = localStorage.getItem('bb_token');
+    if (!usuarioLogueado || !token) return mostrarAlerta("Debes iniciar sesión para publicar una reseña.");
+    const calificacion = Number(document.getElementById(`res-cal-${pedidoId}`).value);
+    const comentario = document.getElementById(`res-com-${pedidoId}`).value.trim();
+    try {
+        const response = await fetch(`${API_GATEWAY}/orders/resenas`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ pedido_id: pedidoId, calificacion, comentario })
+        });
+        const data = await response.json();
+        if (response.ok) {
+            mostrarAlerta("¡Gracias! Tu reseña fue publicada.");
+            cargarMisPedidos(false);
+        } else {
+            mostrarAlerta("No se pudo publicar la reseña: " + mensajeError(data, "error desconocido"));
+        }
+    } catch (error) {
+        mostrarAlerta("Error de conexión con el API Gateway.");
+    }
+}
+
+// ---------- Reseñas ----------
+async function cargarResenas() {
+    const cuerpo = document.getElementById('cuerpoResenas');
+    if (!cuerpo) return;
+    cuerpo.innerHTML = '<p class="text-warning text-center mb-0">Cargando reseñas...</p>';
+    try {
+        const response = await fetch(`${API_GATEWAY}/orders/resenas`);
+        const data = await response.json();
+        if (!response.ok) {
+            cuerpo.innerHTML = `<p class="text-danger mb-0">${esc(mensajeError(data, 'Error al cargar reseñas'))}</p>`;
+            return;
+        }
+        if (!data.total) {
+            cuerpo.innerHTML = `
+                <div class="text-center py-4">
+                    <p class="fs-5 text-white fw-bold mb-1">Aún no hay reseñas publicadas</p>
+                    <small class="text-light">¡Sé el primero en dejar tu opinión tras completar una compra!</small>
+                </div>`;
+            return;
+        }
+        cuerpo.innerHTML = `
+            <div class="bg-dark border border-secondary rounded p-3 mb-4 text-center">
+                <span class="text-warning fs-4 me-2">${estrellas(Math.round(data.promedio))}</span>
+                <strong class="fs-4 text-white">${data.promedio}</strong> <span class="text-light">/ 5</span>
+                <div class="small text-light mt-1">Basado en ${data.total} reseña(s) verificada(s)</div>
+            </div>
+            ${data.resenas.map(r => `
+                <div class="card bg-dark text-white border-secondary mb-3">
+                    <div class="card-body py-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong class="text-warning">${esc(r.autor)}</strong>
+                            <span class="text-warning">${estrellas(r.calificacion)}</span>
+                        </div>
+                        <p class="mb-1">${esc(r.comentario) || '<em class="text-secondary">Sin comentario adicional</em>'}</p>
+                        <small class="text-secondary">${formatoFecha(r.fecha)}</small>
+                    </div>
+                </div>`).join('')}`;
+    } catch (error) {
+        cuerpo.innerHTML = '<p class="text-danger mb-0">Error de conexión con el API Gateway.</p>';
+    }
+}
+
+// ---------- Panel de staff ----------
+async function cargarPanelStaff() {
+    const cuerpo = document.getElementById('cuerpoStaff');
+    if (!cuerpo) return;
+    const token = localStorage.getItem('bb_token');
+    if (!usuarioLogueado || !token || localStorage.getItem('bb_rol') !== 'staff') {
+        cuerpo.innerHTML = '<p class="text-danger mb-0">Esta sección es solo para el personal.</p>';
+        return;
+    }
+    const filtro = document.getElementById('filtroEstadoStaff');
+    const estado = filtro ? filtro.value : '';
+    cuerpo.innerHTML = '<p class="text-warning text-center mb-0">Cargando...</p>';
+    try {
+        const cabeceras = { 'Authorization': `Bearer ${token}` };
+        const [respPedidos, respStock] = await Promise.all([
+            fetch(`${API_GATEWAY}/orders/admin/pedidos${estado ? `?estado=${encodeURIComponent(estado)}` : ''}`, { headers: cabeceras }),
+            fetch(`${API_GATEWAY}/inventory/productos`)
+        ]);
+        const pedidos = await respPedidos.json();
+        const stock = await respStock.json();
+        if (!respPedidos.ok) {
+            cuerpo.innerHTML = `<p class="text-danger mb-0">${esc(mensajeError(pedidos, 'No autorizado'))}</p>`;
+            return;
+        }
+        const filas = pedidos.pedidos.map(p => `
+            <tr>
+                <td class="small text-break">${esc(p.id)}</td>
+                <td class="small">${esc(p.cliente_correo)}</td>
+                <td>${badgeEstado(p.estado)}</td>
+                <td class="text-end">$${Number(p.total).toLocaleString('es-CL')}</td>
+                <td class="small">${formatoFecha(p.creado_en)}</td>
+                <td class="small">${(p.items || []).map(i => `${esc(i.cantidad)}× ${esc(i.nombre)}`).join('<br>')}</td>
+            </tr>`).join('');
+        const filasStock = (stock.productos || []).map(pr => `
+            <tr><td>${esc(pr.nombre)}</td><td class="text-end ${pr.stock <= 3 ? 'text-danger fw-bold' : ''}">${esc(pr.stock)}</td></tr>`).join('');
+        cuerpo.innerHTML = `
+            <h6 class="text-warning">Pedidos (${pedidos.total})</h6>
+            <div class="table-responsive mb-4" style="max-height: 320px; overflow-y: auto;">
+                <table class="table table-dark table-sm align-middle mb-0">
+                    <thead><tr><th>ID</th><th>Cliente</th><th>Estado</th><th class="text-end">Total</th><th>Fecha</th><th>Detalle</th></tr></thead>
+                    <tbody>${filas || '<tr><td colspan="6" class="text-center">Sin pedidos</td></tr>'}</tbody>
+                </table>
+            </div>
+            <h6 class="text-warning">Stock del inventario</h6>
+            <div class="table-responsive" style="max-height: 240px; overflow-y: auto;">
+                <table class="table table-dark table-sm mb-0">
+                    <thead><tr><th>Producto</th><th class="text-end">Stock</th></tr></thead>
+                    <tbody>${filasStock}</tbody>
+                </table>
+            </div>`;
+    } catch (error) {
+        cuerpo.innerHTML = '<p class="text-danger mb-0">Error de conexión con el API Gateway.</p>';
     }
 }
 
@@ -594,4 +868,71 @@ function mostrarAlerta(mensaje) {
         }
     }
     alert(mensaje);
+}
+
+async function cargarResumenGraphQL(pedidoId) {
+    const contenedor = document.getElementById(`gql-resumen-${pedidoId}`);
+    const token = localStorage.getItem('bb_token');
+    if (!contenedor || !token) return;
+
+    const reqId = generarRequestId();
+    contenedor.innerHTML = `<div class="small text-warning">Consultando resumen agregado (GraphQL)...</div>`;
+
+    const query = `
+        query ResumenPedido($id: String!) {
+            resumen_pedido(pedido_id: $id) {
+                pedido_id
+                estado
+                total
+                cliente { nombre correo }
+                productos_detalle { nombre cantidad precio precio_actual stock_actual }
+                avisos
+            }
+        }`;
+
+    try {
+        const response = await fetch(API_GRAPHQL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`,
+                'X-Request-ID': reqId
+            },
+            body: JSON.stringify({ query, variables: { id: pedidoId } })
+        });
+
+        const json = await response.json();
+        if (json.errors && (!json.data || !json.data.resumen_pedido)) {
+            contenedor.innerHTML = `<div class="alert alert-danger py-1 px-2 small mb-2">${esc(json.errors[0].message)}</div>`;
+            return;
+        }
+
+        const res = json.data.resumen_pedido;
+        const avisosHtml = (res.avisos && res.avisos.length)
+            ? `<div class="alert alert-warning py-1 px-2 small mb-2 text-dark fw-bold">⚠️ Información parcial: ${res.avisos.map(esc).join(' · ')}</div>`
+            : '';
+
+        const clienteHtml = res.cliente
+            ? `<div class="small mb-1"><strong>Titular verificado:</strong> ${esc(res.cliente.nombre)} (${esc(res.cliente.correo)})</div>`
+            : '';
+
+        const detalleStockHtml = (res.productos_detalle || []).map(item => `
+            <li class="d-flex justify-content-between text-light">
+                <span>${esc(item.nombre)}</span>
+                <span>Precio catálogo: ${item.precio_actual !== null ? '$' + Number(item.precio_actual).toLocaleString('es-CL') : 'N/D'} · Stock actual: ${item.stock_actual !== null ? esc(item.stock_actual) : 'N/D'}</span>
+            </li>`).join('');
+
+        contenedor.innerHTML = `
+            <div class="bg-dark border border-warning rounded p-2 mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="small fw-bold text-warning">Resumen agregado (GraphQL)</span>
+                    <span class="badge bg-secondary" style="font-size: 0.7rem;">ID corr: ${esc(reqId.slice(0, 8))}</span>
+                </div>
+                ${avisosHtml}
+                ${clienteHtml}
+                <ul class="list-unstyled small mb-0">${detalleStockHtml}</ul>
+            </div>`;
+    } catch (error) {
+        contenedor.innerHTML = `<div class="small text-danger mb-2">GraphQL Gateway no disponible.</div>`;
+    }
 }

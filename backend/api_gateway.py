@@ -1,20 +1,41 @@
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import httpx
 import os
+import uuid
+from urllib.parse import quote
 from config import requerida
 
 INTERNAL_SECRET = requerida("INTERNAL_API_SECRET")
 
 app = FastAPI(title="API Gateway - Big Bite")
 
+
+
+@app.middleware("http")
+async def middleware_correlacion(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request.state.request_id = req_id
+    print(f"[API-GATEWAY][req_id={req_id}] {request.method} {request.url.path}")
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = req_id
+    return response
+
+ALLOWED_ORIGINS = [
+    "http://localhost",
+    "http://127.0.0.1",
+    "http://localhost:80",
+    "http://127.0.0.1:80",
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
 
 SERVICIOS_PRIVADOS = {
@@ -25,6 +46,7 @@ SERVICIOS_PRIVADOS = {
 }
 
 RUTAS_PUBLICAS = ["clients/login", "clients/register", "inventory/productos"]
+RUTAS_PUBLICAS_GET = ["orders/resenas"]  # leer reseñas es público; publicar exige sesión
 
 @app.api_route("/api/{service}/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
 async def gateway_enrutador(service: str, path: str, request: Request):
@@ -35,7 +57,7 @@ async def gateway_enrutador(service: str, path: str, request: Request):
     if any(c in path for c in ("?", "#", "..")) or (service == "orders" and path.rstrip("/").endswith("/pagar")):
         raise HTTPException(status_code=404, detail="Ruta no autorizada en el Gateway")
 
-    if service == "inventory" and path.startswith("reservas"):
+    if (service == "inventory" and path.startswith("reservas")) or (service == "payments" and path.startswith("reembolsos")):
         raise HTTPException(status_code=404, detail="Ruta no autorizada en el Gateway")
 
     if service not in SERVICIOS_PRIVADOS:
@@ -48,11 +70,13 @@ async def gateway_enrutador(service: str, path: str, request: Request):
 
     headers_reenvio = {
         "content-type": "application/json",
-        "x-internal-secret": secreto_interno
+        "x-internal-secret": secreto_interno,
+        "X-Request-ID": getattr(request.state, "request_id", ""),
     }
 
     # 2. Si no es ruta pública, validar identidad con Auth Service
-    if ruta_completa not in RUTAS_PUBLICAS:
+    es_publica = ruta_completa in RUTAS_PUBLICAS or (request.method == "GET" and ruta_completa in RUTAS_PUBLICAS_GET)
+    if not es_publica:
         auth_header = request.headers.get("authorization")
         print("[API-GATEWAY] Ruta protegida. Solicitando validación a Auth Service...")
         
@@ -72,7 +96,12 @@ async def gateway_enrutador(service: str, path: str, request: Request):
                 )
             
             datos_usuario = resp_auth.json()
+            if service == "orders" and path.startswith("admin") and datos_usuario.get("rol") != "staff":
+                print("[API-GATEWAY][BLOQUEADO] Ruta de staff solicitada por un usuario sin ese rol.")
+                return JSONResponse(content={"detail": "Solo el personal autorizado puede ver esto"}, status_code=403)
             headers_reenvio["x-user-verified"] = datos_usuario["correo"]
+            headers_reenvio["x-user-rol"] = datos_usuario.get("rol", "cliente")
+            headers_reenvio["x-user-nombre"] = quote(datos_usuario.get("nombre", ""))
             print(f"[API-GATEWAY] Identidad verificada ({datos_usuario['correo']}).")
 
     # 3. Enrutar al microservicio destino

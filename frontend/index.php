@@ -35,10 +35,13 @@
                 <div class="section-box h-100 d-flex align-items-center justify-content-between">
                     <div>
                         <h4 class="mb-2 text-warning">RESEÑAS</h4>
-                        <blockquote class="blockquote mb-0 fs-6">
+                        <blockquote class="blockquote mb-3 fs-6">
                             "La mejor hamburguesa q he comido xaval"
                             <footer class="blockquote-footer mt-2 text-light">BENJAMIN ARAYA</footer>
                         </blockquote>
+                        <a href="../resenas.php" class="btn btn-outline-warning btn-sm fw-bold">
+                            Ver todas las reseñas
+                        </a>
                     </div>
                     <div class="bg-secondary rounded ms-3" style="min-width: 100px; height: 100px; background-image: url('hamburguesa.jpg'); background-size: cover; background-position: center;"></div>
                 </div>

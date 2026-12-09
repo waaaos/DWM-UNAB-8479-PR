@@ -1,5 +1,5 @@
 from typing import List
-from sqlalchemy import Column, Integer, String, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
 from pydantic import BaseModel, Field
 from database import crear_bd
 from schemas import ItemCarrito
@@ -12,7 +12,8 @@ class PedidoDB(Base):
     id = Column(String, primary_key=True, index=True)
     cliente_correo = Column(String, index=True)  # identidad verificada por Auth
     total = Column(Integer)
-    estado = Column(String)
+    estado = Column(String)  # pendiente_pago | pagado | anulado | reembolsado
+    creado_en = Column(DateTime)  # UTC; de aquí sale el plazo de pago
 
 
 class PedidoItemDB(Base):
@@ -38,6 +39,16 @@ class AnulacionDB(Base):
     motivo = Column(String)
 
 
+class ResenaDB(Base):
+    __tablename__ = "resenas"
+    pedido_id = Column(String, ForeignKey("pedidos.id"), primary_key=True)  # una reseña por pedido
+    cliente_correo = Column(String, index=True)
+    autor = Column(String)
+    calificacion = Column(Integer)
+    comentario = Column(String)
+    creado_en = Column(DateTime)
+
+
 class PedidoWeb(BaseModel):
     # El precio y el total NO se reciben: se calculan desde la tabla productos
     items: List[ItemCarrito] = Field(min_length=1)
@@ -50,3 +61,9 @@ class RegistroPago(BaseModel):
 
 class Anulacion(BaseModel):
     motivo: str = Field(min_length=3, max_length=300)
+
+
+class ResenaNueva(BaseModel):
+    pedido_id: str
+    calificacion: int = Field(ge=1, le=5)
+    comentario: str = Field(default="", max_length=300)
